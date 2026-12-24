@@ -267,7 +267,35 @@ QUESTIONS_STRICT_V4 = {
     },
 }
 
-VARIANTS = {"control": QUESTIONS, "strict_hierarchy": QUESTIONS_STRICT, "predicate_max": PREDICATE_QUESTIONS, "strict_v2": QUESTIONS_STRICT_V2, "strict_v3": QUESTIONS_STRICT_V3, "strict_v4": QUESTIONS_STRICT_V4}
+STRICT_V5_CRITERIA = {
+    "Internasional": "Konferensi/simposium/event berskala global atau lintas negara (international/global).",
+    "Nasional": "Lomba/kompetisi/hackathon/festival/olimpiade/fair/data competition/event terbuka lintas perguruan tinggi, nama acara mengandung Competition/Fest/Event/Olimpiade yang terbuka untuk peserta umum/lintas kampus, teks menyebut nasional/national, atau program/campaign/kepemimpinan nasional oleh lembaga/yayasan/komunitas eksternal (mis. AIESEC, Literasi Psikologi Indonesia). JANGAN memasukkan seminar/webinar/guest lecture/workshop/pelatihan internal ke Nasional. KECUALI kompetisi internal universitas yang pesertanya hanya mahasiswa universitas itu dan diselenggarakan Universitas/Direktur Kemahasiswaan (mis. KIM Universitas) -> Universitas; fest/competition internal fakultas yang hanya untuk panitia/kepanitiaan internal fakultas tanpa bukti terbuka untuk peserta umum/lintas kampus -> Fakultas.",
+    "Universitas": "Rektorat, BEM Universitas, Direktorat Kemahasiswaan, PKKMB universitas, unit universitas (perpustakaan/direktorat), sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan, atau kompetisi internal tingkat universitas yang diselenggarakan Universitas/Direktur Kemahasiswaan (mis. KIM Universitas).",
+    "Fakultas": "BEM Fakultas, ormawa fakultas, BSO fakultas, raker/kepengurusan/kepanitiaan internal fakultas, termasuk seminar/webinar/guest lecture/workshop/pelatihan yang diselenggarakan BEM Fakultas/ormawa fakultas/BSO fakultas.",
+    "Departemen/Program Studi": "Kepengurusan/raker/panitia internal HIMA/prodi/departemen, termasuk seminar/webinar/guest lecture/workshop/pelatihan yang diselenggarakan HIMA/prodi/departemen; JANGAN pilih ini jika acaranya lomba/kompetisi/festival terbuka (itu Nasional).",
+    "Lainnya": "HANYA jika tidak ada bukti kampus sama sekali (tidak ada nama universitas/fakultas/prodi/BEM/HIMA/UKM/kampus) dan kegiatan berasal dari lembaga/komunitas eksternal non-kampus atau bukan kemahasiswaan, mis. webinar/pelatihan lokal platform swasta; JANGAN memakai Lainnya untuk UKM/BSO kampus atau kegiatan kampus.",
+}
+STRICT_V5_INSTRUCTIONS = (
+    "Pilih tepat satu tingkat kegiatan KHP. Terapkan urutan aturan berikut: "
+    "(1) international/global/lintas negara -> Internasional; "
+    "(2) lomba/kompetisi/hackathon/festival/olimpiade/fair/data competition/event terbuka lintas perguruan tinggi, nama acara mengandung Competition/Fest/Event/Olimpiade yang terbuka untuk peserta umum/lintas kampus, atau kata nasional/national -> Nasional, MESKIPUN diselenggarakan BEM Fakultas atau HIMA/prodi; "
+    "KECUALI: (a) kompetisi internal universitas yang pesertanya hanya mahasiswa universitas itu dan diselenggarakan Universitas/Direktur Kemahasiswaan (mis. KIM Universitas) -> Universitas; (b) fest/competition internal fakultas yang hanya untuk panitia/kepanitiaan internal fakultas tanpa bukti terbuka untuk peserta umum/lintas kampus -> Fakultas; (c) program/campaign/kepemimpinan nasional yang diselenggarakan lembaga/yayasan/komunitas eksternal (mis. AIESEC, Literasi Psikologi Indonesia) tetap -> Nasional; "
+    "(3) seminar/webinar/guest lecture/workshop/pelatihan internal: jika diselenggarakan BEM Fakultas atau ormawa fakultas -> Fakultas; jika diselenggarakan HIMA/prodi/departemen -> Departemen/Program Studi; JANGAN masukkan ke Nasional; "
+    "(4) Rektorat/BEM Universitas/Direktorat Kemahasiswaan/PKKMB universitas/perpustakaan universitas, atau sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan -> Universitas; "
+    "(5) BEM Fakultas/ormawa fakultas/BSO fakultas/raker atau kepanitiaan internal fakultas -> Fakultas; "
+    "(6) kepengurusan/raker/panitia internal HIMA/prodi/departemen -> Departemen/Program Studi; "
+    "(7) Lainnya HANYA jika tidak ada bukti kampus sama sekali dan kegiatan berasal dari lembaga/komunitas eksternal non-kampus atau bukan kemahasiswaan. JANGAN memilih Lainnya untuk UKM/BSO kampus atau kegiatan kampus; jika ada nama kampus tetapi bukti skala tidak jelas, pilih jenjang kampus yang paling didukung bukti."
+)
+QUESTIONS_STRICT_V5 = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": STRICT_V5_INSTRUCTIONS,
+        "criteria": STRICT_V5_CRITERIA,
+    },
+    "jenis_penyelenggara": QUESTIONS["jenis_penyelenggara"],
+}
+
+VARIANTS = {"control": QUESTIONS, "strict_hierarchy": QUESTIONS_STRICT, "predicate_max": PREDICATE_QUESTIONS, "strict_v2": QUESTIONS_STRICT_V2, "strict_v3": QUESTIONS_STRICT_V3, "strict_v4": QUESTIONS_STRICT_V4, "strict_v5": QUESTIONS_STRICT_V5}
 
 
 def load_env() -> None:
