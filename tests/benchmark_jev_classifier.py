@@ -1,0 +1,515 @@
+"""Benchmark klasifikasi Jev 1.16 (System One) untuk tingkat & jenis penyelenggara.
+
+Jev adalah model keputusan (bukan chat/generative), jadi benchmark ini hanya
+mengukur dua field enum yang ada di Ground_Truth_Unified_AUCC.csv (N=104).
+Tidak ada perubahan kode produksi; output disimpan di folder eksperimen immutable.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BACKEND_DIR = REPO_ROOT / "backend"
+for p in (str(REPO_ROOT), str(BACKEND_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from app.services.combined_extractor import apply_combined_v4_2
+from app.services.field_extractor import extract_certificate_fields
+from app.services.form_mapper import map_fields_to_form
+from app.services.tingkat_router import route_tingkat_trace
+
+EXP_ID = "EXP-JEV-CLASSIFIER-001"
+DEFAULT_GT = REPO_ROOT / "Ground_Truth_Unified_AUCC.csv"
+DEFAULT_RAW_DIR = REPO_ROOT / "docs/experiments/EXP-ALL6F-PROMPT-001/raw_texts"
+DEFAULT_OUT_DIR = REPO_ROOT / "docs/experiments" / EXP_ID
+DEFAULT_BASELINE_METRICS = REPO_ROOT / "docs/experiments/EXP-ALL6F-PROMPT-007/metrics.json"
+DEFAULT_URL = "https://opencode.ai/inference/go/systemone/v1/systemone"
+USER_AGENT = "certificate-autofill-benchmark/1.0"
+
+TINGKAT_LABELS = (
+    "Internasional",
+    "Nasional",
+    "Universitas",
+    "Fakultas",
+    "Departemen/Program Studi",
+    "Lainnya",
+)
+JENIS_LABELS = (
+    "PTN di Indonesia",
+    "PTS di Indonesia",
+    "PT di luar negeri",
+    "Kementerian Negara",
+    "BUMN",
+    "Lembaga/Yayasan lain",
+)
+
+TINGKAT_CRITERIA = {
+    "Internasional": "Konferensi/symposium/event berskala global atau lintas negara.",
+    "Nasional": "Lomba/kompetisi/hackathon/seminar/CFP/event terbuka untuk mahasiswa umum lintas perguruan tinggi atau berskala nasional, meskipun diselenggarakan BEM Fakultas atau HIMA.",
+    "Universitas": "Kegiatan internal kemahasiswaan/organisasi tingkat universitas: Rektorat, BEM Universitas, Direktorat Kemahasiswaan Universitas.",
+    "Fakultas": "Kegiatan internal atau kepengurusan/raker/kepanitiaan BEM Fakultas atau ormawa fakultas.",
+    "Departemen/Program Studi": "Kegiatan internal atau kepengurusan/raker/kepanitiaan Himpunan Mahasiswa (HIMA) Program Studi/Departemen.",
+    "Lainnya": "UKM/BSO, atau bukti tidak cukup untuk memastikan cakupan.",
+}
+JENIS_CRITERIA = {
+    "PTN di Indonesia": "Perguruan Tinggi Negeri di Indonesia termasuk fakultas, departemen, prodi, BEM, HIMA, UKM di bawahnya (UNAIR, UI, UGM, ITB, ITS, UB, IPB, UNS, UNHAS, USU, UNSRI, USK, UNESA, UNY, STAN, STIS, dll).",
+    "PTS di Indonesia": "Perguruan Tinggi Swasta di Indonesia termasuk unit di bawahnya (Telkom University, Unisba, Uniska, UPH, UKSW, UNIMUS, Politeknik Caltex Riau, dll).",
+    "PT di luar negeri": "Perguruan tinggi atau universitas di luar wilayah Indonesia.",
+    "Kementerian Negara": "Kementerian atau Lembaga Pemerintah Non-Kementerian (LPNK) resmi Republik Indonesia.",
+    "BUMN": "Badan Usaha Milik Negara Republik Indonesia (Pertamina, PLN, Bank Mandiri, Telkom, BRI, dll).",
+    "Lembaga/Yayasan lain": "Organisasi nirlaba, yayasan, asosiasi profesi luar kampus, startup, platform edukasi, atau komunitas swasta.",
+}
+
+QUESTIONS = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": (
+            "Pilih tepat satu tingkat kegiatan KHP yang paling sesuai dengan bukti pada state. "
+            "Cakupan sasaran peserta (nasional/internasional) lebih utama daripada jenjang penyelenggara."
+        ),
+        "criteria": TINGKAT_CRITERIA,
+    },
+    "jenis_penyelenggara": {
+        "type": "choice",
+        "instructions": (
+            "Pilih tepat satu jenis penyelenggara resmi yang paling sesuai dengan bukti pada state. "
+            "Jangan memakai nama penerima sertifikat atau nama orang perorangan."
+        ),
+        "criteria": JENIS_CRITERIA,
+    },
+}
+
+
+def load_env() -> None:
+    load_dotenv(REPO_ROOT / ".env", override=False)
+    load_dotenv(REPO_ROOT / ".env.google", override=False)
+
+
+def pc95(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1)
+    return ordered[max(0, idx)]
+
+
+def call_jev(
+    raw_text: str,
+    *,
+    url: str,
+    api_key: str,
+    model: str,
+    session_id: str,
+    timeout_s: float = 60.0,
+) -> dict[str, Any]:
+    payload = {"model": model, "state": raw_text, "questions": QUESTIONS}
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": USER_AGENT,
+        "x-opencode-session": session_id,
+    }
+    data = json.dumps(payload).encode("utf-8")
+    started = time.perf_counter()
+    last_err = None
+    for attempt in range(3):
+        req = urllib.request.Request(url, data=data, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            return {
+                "ok": True,
+                "latency_s": time.perf_counter() - started,
+                "body": body,
+                "error": None,
+                "attempts": attempt + 1,
+            }
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")[:300]
+            last_err = f"HTTP {e.code}: {detail}"
+            if e.code not in (429, 500, 502, 503, 504):
+                break
+        except Exception as e:  # noqa: BLE001
+            last_err = f"{type(e).__name__}: {e}"
+        if attempt < 2:
+            time.sleep(1.5 * (attempt + 1))
+    return {
+        "ok": False,
+        "latency_s": time.perf_counter() - started,
+        "body": None,
+        "error": last_err,
+        "attempts": 3,
+    }
+
+
+def parse_answers(body: dict[str, Any] | None) -> tuple[dict[str, str | None], dict[str, Any]]:
+    preds: dict[str, str | None] = {"tingkat": None, "jenis_penyelenggara": None}
+    meta: dict[str, Any] = {}
+    if not isinstance(body, dict):
+        return preds, meta
+    answers = body.get("answers")
+    if isinstance(answers, dict):
+        for key, labels in (("tingkat", TINGKAT_LABELS), ("jenis_penyelenggara", JENIS_LABELS)):
+            item = answers.get(key)
+            if isinstance(item, dict):
+                choice = item.get("choice")
+                preds[key] = choice if choice in labels else None
+                meta[key] = {
+                    "confidence": item.get("confidence"),
+                    "probabilities": item.get("probabilities"),
+                    "raw_choice": choice,
+                }
+    usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+    oc = usage.get("opencode") if isinstance(usage.get("opencode"), dict) else {}
+    meta["usage"] = {
+        "input_tokens": int(usage.get("input_tokens") or 0),
+        "output_tokens": int(usage.get("output_tokens") or 0),
+        "cost_usd": float(usage.get("cost") or 0.0),
+        "list_cost_usd": float(oc.get("list_cost") or 0.0),
+        "allowance_usd": float(oc.get("allowance") or 0.0),
+        "billing_source": oc.get("billing_source"),
+    }
+    return preds, meta
+
+
+def macro_f1(y_true: list[str], y_pred: list[str | None], labels: tuple[str, ...]) -> float:
+    f1s: list[float] = []
+    for label in labels:
+        tp = sum(1 for t, p in zip(y_true, y_pred) if t == label and p == label)
+        fp = sum(1 for t, p in zip(y_true, y_pred) if t != label and p == label)
+        fn = sum(1 for t, p in zip(y_true, y_pred) if t == label and p != label)
+        denom = 2 * tp + fp + fn
+        f1s.append((2 * tp / denom) if denom else 0.0)
+    return sum(f1s) / len(f1s)
+
+
+def per_class_counts(y_true: list[str], y_pred: list[str | None]) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    for label in sorted(set(y_true)):
+        tp = sum(1 for t, p in zip(y_true, y_pred) if t == label and p == label)
+        fp = sum(1 for t, p in zip(y_true, y_pred) if t != label and p == label)
+        fn = sum(1 for t, p in zip(y_true, y_pred) if t == label and p != label)
+        out[label] = {"tp": tp, "fp": fp, "fn": fn, "support": y_true.count(label)}
+    return out
+
+
+def baseline_predictions(raw_text: str) -> dict[str, str | None]:
+    fields = extract_certificate_fields(raw_text)
+    combined = apply_combined_v4_2(fields, raw_text)
+    mapped = map_fields_to_form(combined, tahun_akademik="2024/2025", bukti_fisik="Sertifikat")
+    org_field = mapped.get("penyelenggara_kegiatan")
+    organizer = getattr(org_field, "value", None) or ""
+    route_val, route_rule = route_tingkat_trace(raw_text, organizer)
+    return {
+        "offline_tingkat": getattr(mapped.get("tingkat"), "value", None),
+        "offline_jenis_penyelenggara": getattr(mapped.get("jenis_penyelenggara"), "value", None),
+        "router_tingkat": route_val,
+        "router_rule": route_rule,
+    }
+
+
+def load_gemini_reference(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        m = json.loads(path.read_text(encoding="utf-8"))
+        v2 = m.get("V2_CANDIDATE_8F", {})
+        pf = v2.get("per_field", {})
+        return {
+            "source": str(path.relative_to(REPO_ROOT)),
+            "model": "gemini-3.1-flash-lite",
+            "tingkat_exact_pct": (pf.get("tingkat") or {}).get("exact_pct"),
+            "jenis_penyelenggara_exact_pct": (pf.get("jenis_penyelenggara") or {}).get("exact_pct"),
+            "mean_latency_s": (v2.get("latency") or {}).get("mean_s"),
+            "cost_idr_per_doc": (v2.get("tokens") or {}).get("cost_idr_per_doc"),
+            "avg_tokens": (v2.get("tokens") or {}).get("avg_tokens"),
+        }
+    except Exception:
+        return {}
+
+
+def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[str, Any], gate: dict[str, Any]) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # 1. CSV per-cert
+    fieldnames = [
+        "stem", "gt_tingkat", "pred_tingkat", "ok_tingkat", "conf_tingkat",
+        "gt_jenis_penyelenggara", "pred_jenis_penyelenggara", "ok_jenis_penyelenggara", "conf_jenis_penyelenggara",
+        "offline_tingkat", "offline_jenis_penyelenggara", "router_tingkat", "router_rule",
+        "latency_s", "input_tokens", "output_tokens", "list_cost_usd", "allowance_usd", "error",
+    ]
+    with open(out_dir / "per_cert_results.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames)
+        w.writeheader()
+        for r in records:
+            w.writerow({k: r.get(k) for k in fieldnames})
+    # 2. JSONL
+    with open(out_dir / "per_cert_results.jsonl", "w", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    # 3. JSON metrics/manifest
+    (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
+    manifest = {
+        "experiment_id": EXP_ID,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "dataset": "Ground_Truth_Unified_AUCC.csv",
+        "n": len(records),
+        "raw_texts_dir": str(DEFAULT_RAW_DIR.relative_to(REPO_ROOT)),
+        "model": os.getenv("OPENCODE_GO_MODEL", "jev-1.16"),
+        "endpoint": os.getenv("OPENCODE_GO_BASE_URL", DEFAULT_URL),
+        "gate": gate,
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    # 4. XLSX
+    try:
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Per Cert"
+        ws.append(fieldnames)
+        for r in records:
+            ws.append([r.get(k) for k in fieldnames])
+        ws2 = wb.create_sheet("Metrics")
+        for k, v in metrics.items():
+            if isinstance(v, (dict, list)):
+                ws2.append([k, json.dumps(v, ensure_ascii=False)])
+            else:
+                ws2.append([k, v])
+        wb.save(out_dir / "results.xlsx")
+    except Exception as e:  # noqa: BLE001
+        metrics["xlsx_error"] = str(e)
+    # 5. Markdown summary + prompt registry
+    gem = metrics.get("gemini_reference", {})
+    lines = [
+        f"# {EXP_ID} — Jev 1.16 Classifier untuk tingkat & jenis_penyelenggara",
+        "",
+        f"- Waktu: {manifest['created_at']}",
+        f"- Dataset: `Ground_Truth_Unified_AUCC.csv` (N={len(records)})",
+        f"- Raw OCR: `{manifest['raw_texts_dir']}` (produksi-equivalent, 104 dokumen)",
+        f"- Model: `{manifest['model']}` via System One (`{manifest['endpoint']}`)",
+        "- Catatan: Jev adalah decision model; benchmark ini hanya field enum, bukan pengganti ekstraksi teks bebas Gemini.",
+        "",
+        "## Hasil",
+        f"- Jev tingkat exact: **{metrics['jev']['tingkat']['exact_pct']:.2f}%** ({metrics['jev']['tingkat']['exact_count']}/{len(records)}) | macro-F1 {metrics['jev']['tingkat']['macro_f1']:.4f}",
+        f"- Jev jenis_penyelenggara exact: **{metrics['jev']['jenis_penyelenggara']['exact_pct']:.2f}%** ({metrics['jev']['jenis_penyelenggara']['exact_count']}/{len(records)}) | macro-F1 {metrics['jev']['jenis_penyelenggara']['macro_f1']:.4f}",
+        f"- Latensi mean/p95: {metrics['jev']['latency']['mean_s']:.3f}s / {metrics['jev']['latency']['p95_s']:.3f}s | error rate {metrics['jev']['error_rate_pct']:.2f}%",
+        f"- Token rata-rata: {metrics['jev']['tokens']['avg_input']:.1f} input / {metrics['jev']['tokens']['avg_output']:.1f} output; list cost total ${metrics['jev']['tokens']['total_list_cost_usd']:.6f} (~Rp{metrics['jev']['tokens']['total_list_cost_idr']:.2f})",
+        "",
+        "## Baseline deterministik (104 dokumen yang sama)",
+        f"- Offline Combined v4.2 tingkat: {metrics['baseline_offline']['tingkat']['exact_pct']:.2f}% | jenis: {metrics['baseline_offline']['jenis_penyelenggara']['exact_pct']:.2f}%",
+        f"- Router tingkat: {metrics['baseline_router']['tingkat']['exact_pct']:.2f}% (None dihitung salah), unrouted={metrics['baseline_router']['unrouted_count']}",
+        "",
+        "## Referensi Gemini 3.1 Flash-Lite (8-field prompt, EXP-ALL6F-PROMPT-007)",
+        f"- tingkat: {gem.get('tingkat_exact_pct')}% | jenis_penyelenggara: {gem.get('jenis_penyelenggara_exact_pct')}%",
+        f"- Latensi mean: {gem.get('mean_latency_s')}s | Biaya: Rp{gem.get('cost_idr_per_doc')}/dok",
+        "",
+        "## Gate",
+        f"- `decision_valid >= 99%`: {'PASS' if gate['decision_valid_ok'] else 'FAIL'} ({gate['decision_valid_pct']:.2f}%)",
+        f"- `tingkat >= Gemini - 1pt`: {'PASS' if gate['tingkat_ok'] else 'FAIL'}",
+        f"- `jenis_penyelenggara >= Gemini - 1pt`: {'PASS' if gate['jenis_penyelenggara_ok'] else 'FAIL'}",
+        f"- Verdict keseluruhan: **{gate['verdict']}**",
+        "",
+        "## Keterbatasan",
+        "- Ini bukan bukti pengganti Gemini: Jev tidak bisa menghasilkan field teks bebas (nama kegiatan, nomor, penyelenggara, tanggal).",
+        "- State Jev adalah raw OCR; tidak ada tool/grounding. Confidence adalah output model, belum terkalibrasi.",
+        "- Data latensi Jev satu request dua pertanyaan; bukan benchmark concurrency 8–16 paralel.",
+    ]
+    (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    registry = [
+        f"# Prompt Registry — {EXP_ID}",
+        "",
+        "Model: `jev-1.16` (OpenCode Go System One). Bukan chat completion.",
+        "",
+        "## Questions (verbatim)",
+        "```json",
+        json.dumps(QUESTIONS, indent=2, ensure_ascii=False),
+        "```",
+        "",
+        "## Cara pemakaian",
+        "`state` = teks raw OCR mentah dari corpus `docs/experiments/EXP-ALL6F-PROMPT-001/raw_texts` (dipakai identik untuk semua dokumen).",
+        "Endpoint: `POST https://opencode.ai/inference/go/systemone/v1/systemone`; header `Authorization: Bearer <OPENCODE_GO_API_KEY>`, `x-opencode-session`, `User-Agent`.",
+    ]
+    (out_dir / "prompt_registry.md").write_text("\n".join(registry) + "\n", encoding="utf-8")
+    # 5-format required: include variant_comparisons.csv too
+    with open(out_dir / "variant_comparisons.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["variant", "tingkat_exact_pct", "jenis_penyelenggara_exact_pct", "macro_f1_avg", "mean_latency_s", "cost_idr_per_doc", "note"])
+        w.writerow(["jev-1.16", f"{metrics['jev']['tingkat']['exact_pct']:.2f}", f"{metrics['jev']['jenis_penyelenggara']['exact_pct']:.2f}", f"{(metrics['jev']['tingkat']['macro_f1'] + metrics['jev']['jenis_penyelenggara']['macro_f1'])/2:.4f}", f"{metrics['jev']['latency']['mean_s']:.3f}", f"{metrics['jev']['tokens']['total_list_cost_idr'] / max(len(records), 1):.4f}", "decision model; 2 choice questions"])
+        w.writerow(["offline_combined_v4_2", f"{metrics['baseline_offline']['tingkat']['exact_pct']:.2f}", f"{metrics['baseline_offline']['jenis_penyelenggara']['exact_pct']:.2f}", "", "", "0", "deterministic baseline"])
+        if gem:
+            w.writerow(["gemini-3.1-flash-lite", f"{gem.get('tingkat_exact_pct')}", f"{gem.get('jenis_penyelenggara_exact_pct')}", "", f"{gem.get('mean_latency_s')}", f"{gem.get('cost_idr_per_doc')}", "reference EXP-ALL6F-PROMPT-007; full 8-field extraction"])
+
+
+def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None) -> dict[str, Any]:
+    load_env()
+    api_key = os.getenv("OPENCODE_GO_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("OPENCODE_GO_API_KEY kosong; isi di .env lokal")
+    url = os.getenv("OPENCODE_GO_BASE_URL", DEFAULT_URL).strip() or DEFAULT_URL
+    model = os.getenv("OPENCODE_GO_MODEL", "jev-1.16").strip() or "jev-1.16"
+    session_id = str(uuid.uuid4())
+    with open(gt_path, encoding="utf-8") as f:
+        gt_rows = list(csv.DictReader(f))
+    if limit and limit > 0:
+        gt_rows = gt_rows[:limit]
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise RuntimeError(f"Folder eksperimen sudah ada dan tidak boleh ditimpa (immutability): {out_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    records: list[dict[str, Any]] = []
+    latencies: list[float] = []
+    input_tokens: list[int] = []
+    output_tokens: list[int] = []
+    list_costs: list[float] = []
+    allowance_costs: list[float] = []
+    errors = 0
+    valid_decisions = 0
+    for idx, row in enumerate(gt_rows, 1):
+        fname = row["Nama File"].strip()
+        stem = Path(fname).stem
+        raw_path = raw_dir / f"{stem}.txt"
+        if not raw_path.exists():
+            records.append({"stem": stem, "error": f"missing_raw_text:{raw_path}", "gt_tingkat": row.get("Tingkat", "").strip(), "gt_jenis_penyelenggara": row.get("Jenis Penyelenggara", "").strip()})
+            errors += 1
+            continue
+        raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
+        base = baseline_predictions(raw_text)
+        resp = call_jev(raw_text, url=url, api_key=api_key, model=model, session_id=session_id)
+        preds, meta = parse_answers(resp["body"])
+        if not resp["ok"]:
+            errors += 1
+        usage = meta.get("usage", {})
+        lat = float(resp["latency_s"])
+        latencies.append(lat)
+        input_tokens.append(int(usage.get("input_tokens", 0)))
+        output_tokens.append(int(usage.get("output_tokens", 0)))
+        list_costs.append(float(usage.get("list_cost_usd", 0.0)))
+        allowance_costs.append(float(usage.get("allowance_usd", 0.0)))
+        if preds["tingkat"] is not None and preds["jenis_penyelenggara"] is not None:
+            valid_decisions += 1
+        gt_t = row.get("Tingkat", "").strip()
+        gt_j = row.get("Jenis Penyelenggara", "").strip()
+        records.append({
+            "stem": stem,
+            "gt_tingkat": gt_t,
+            "pred_tingkat": preds["tingkat"],
+            "ok_tingkat": preds["tingkat"] == gt_t,
+            "conf_tingkat": (meta.get("tingkat") or {}).get("confidence"),
+            "gt_jenis_penyelenggara": gt_j,
+            "pred_jenis_penyelenggara": preds["jenis_penyelenggara"],
+            "ok_jenis_penyelenggara": preds["jenis_penyelenggara"] == gt_j,
+            "conf_jenis_penyelenggara": (meta.get("jenis_penyelenggara") or {}).get("confidence"),
+            "offline_tingkat": base["offline_tingkat"],
+            "offline_jenis_penyelenggara": base["offline_jenis_penyelenggara"],
+            "router_tingkat": base["router_tingkat"],
+            "router_rule": base["router_rule"],
+            "latency_s": lat,
+            "input_tokens": int(usage.get("input_tokens", 0)),
+            "output_tokens": int(usage.get("output_tokens", 0)),
+            "list_cost_usd": float(usage.get("list_cost_usd", 0.0)),
+            "allowance_usd": float(usage.get("allowance_usd", 0.0)),
+            "billing_source": usage.get("billing_source"),
+            "error": resp["error"],
+            "attempts": resp["attempts"],
+            "tingkat_meta": meta.get("tingkat"),
+            "jenis_penyelenggara_meta": meta.get("jenis_penyelenggara"),
+            "raw_text_sha256": __import__("hashlib").sha256(raw_text.encode("utf-8")).hexdigest()[:16],
+        })
+        if idx % 10 == 0 or idx == len(gt_rows):
+            print(f"[{idx}/{len(gt_rows)}] last={stem} ok_t={records[-1]['ok_tingkat']} ok_j={records[-1]['ok_jenis_penyelenggara']} lat={lat:.2f}s", flush=True)
+    n = len(records)
+    gt_t_list = [r.get("gt_tingkat", "") for r in records]
+    ap_t = [r.get("pred_tingkat") for r in records]
+    gt_j_list = [r.get("gt_jenis_penyelenggara", "") for r in records]
+    ap_j = [r.get("pred_jenis_penyelenggara") for r in records]
+    exact_t = sum(1 for t, p in zip(gt_t_list, ap_t) if t == p)
+    exact_j = sum(1 for t, p in zip(gt_j_list, ap_j) if t == p)
+    off_t = sum(1 for t, p in zip(gt_t_list, [r.get("offline_tingkat") for r in records]) if t == p)
+    off_j = sum(1 for t, p in zip(gt_j_list, [r.get("offline_jenis_penyelenggara") for r in records]) if t == p)
+    router_t = sum(1 for t, p in zip(gt_t_list, [r.get("router_tingkat") for r in records]) if t == p)
+    unrouted = sum(1 for r in records if r.get("router_tingkat") is None)
+    gem = load_gemini_reference(DEFAULT_BASELINE_METRICS)
+    gt_t_ref = gem.get("tingkat_exact_pct")
+    gt_j_ref = gem.get("jenis_penyelenggara_exact_pct")
+    gate = {
+        "gate_definition": "decision_valid >= 99%; tingkat & jenis exact >= Gemini reference - 1.0pt (bila reference tersedia)",
+        "decision_valid_pct": 100.0 * valid_decisions / max(n, 1),
+        "decision_valid_ok": (valid_decisions / max(n, 1)) >= 0.99,
+        "tingkat_ok": (100.0 * exact_t / max(n, 1)) >= ((gt_t_ref or 0.0) - 1.0) if gt_t_ref is not None else False,
+        "jenis_penyelenggara_ok": (100.0 * exact_j / max(n, 1)) >= ((gt_j_ref or 0.0) - 1.0) if gt_j_ref is not None else False,
+    }
+    gate["verdict"] = "PASS" if all([gate["decision_valid_ok"], gate["tingkat_ok"], gate["jenis_penyelenggara_ok"]]) else "FAIL"
+    metrics = {
+        "experiment_id": EXP_ID,
+        "n": n,
+        "jev": {
+            "tingkat": {"exact_count": exact_t, "exact_pct": 100.0 * exact_t / max(n, 1), "macro_f1": macro_f1(gt_t_list, ap_t, TINGKAT_LABELS), "per_class": per_class_counts(gt_t_list, ap_t)},
+            "jenis_penyelenggara": {"exact_count": exact_j, "exact_pct": 100.0 * exact_j / max(n, 1), "macro_f1": macro_f1(gt_j_list, ap_j, JENIS_LABELS), "per_class": per_class_counts(gt_j_list, ap_j)},
+            "latency": {
+                "mean_s": statistics.fmean(latencies) if latencies else 0.0,
+                "median_s": statistics.median(latencies) if latencies else 0.0,
+                "p95_s": pc95(latencies),
+                "total_s": sum(latencies),
+            },
+            "tokens": {
+                "avg_input": statistics.fmean(input_tokens) if input_tokens else 0.0,
+                "avg_output": statistics.fmean(output_tokens) if output_tokens else 0.0,
+                "total_input": sum(input_tokens),
+                "total_output": sum(output_tokens),
+                "total_list_cost_usd": sum(list_costs),
+                "total_allowance_usd": sum(allowance_costs),
+                "total_list_cost_idr": sum(list_costs) * 17758.0,
+            },
+            "error_count": errors,
+            "error_rate_pct": 100.0 * errors / max(n, 1),
+            "confidence": {
+                "mean_tingkat": statistics.fmean([r.get("conf_tingkat") or 0.0 for r in records if r.get("conf_tingkat") is not None]) if records else 0.0,
+                "mean_jenis_penyelenggara": statistics.fmean([r.get("conf_jenis_penyelenggara") or 0.0 for r in records if r.get("conf_jenis_penyelenggara") is not None]) if records else 0.0,
+            },
+        },
+        "baseline_offline": {
+            "tingkat": {"exact_count": off_t, "exact_pct": 100.0 * off_t / max(n, 1)},
+            "jenis_penyelenggara": {"exact_count": off_j, "exact_pct": 100.0 * off_j / max(n, 1)},
+        },
+        "baseline_router": {
+            "tingkat": {"exact_count": router_t, "exact_pct": 100.0 * router_t / max(n, 1)},
+            "unrouted_count": unrouted,
+        },
+        "gemini_reference": gem,
+        "gate": gate,
+    }
+    write_artifacts(out_dir, records, metrics, gate)
+    return metrics
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Benchmark classifier Jev 1.16 (tingkat + jenis_penyelenggara)")
+    parser.add_argument("--gt-csv", type=Path, default=DEFAULT_GT)
+    parser.add_argument("--raw-texts-dir", type=Path, default=DEFAULT_RAW_DIR)
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--limit", type=int, default=None)
+    args = parser.parse_args()
+    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit)
+    print(json.dumps({"metrics": metrics["jev"], "gate": metrics["gate"]}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
