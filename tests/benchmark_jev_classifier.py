@@ -97,6 +97,132 @@ QUESTIONS = {
     },
 }
 
+STRICT_TINGKAT_CRITERIA = {
+    "Internasional": "Konferensi/simposium/event berskala global atau lintas negara (international/global).",
+    "Nasional": "Lomba/kompetisi/hackathon/seminar/CFP/event terbuka untuk mahasiswa umum lintas perguruan tinggi atau berskala nasional, meskipun diselenggarakan BEM Fakultas atau HIMA.",
+    "Universitas": "Rektorat, BEM Universitas, Direktorat Kemahasiswaan Universitas, PKKMB universitas, atau kegiatan internal tingkat universitas.",
+    "Fakultas": "BEM Fakultas, ormawa fakultas, raker/kepengurusan/kepanitiaan tingkat fakultas, atau kegiatan internal fakultas.",
+    "Departemen/Program Studi": "Himpunan Mahasiswa (HIMA), program studi, departemen, raker/kepengurusan/kepanitiaan tingkat prodi/departemen.",
+    "Lainnya": "HANYA UKM/BSO yang disebut eksplisit, atau kegiatan yang bukan kegiatan kemahasiswaan kampus.",
+}
+
+STRICT_TINGKAT_INSTRUCTIONS = (
+    "Pilih tepat satu tingkat kegiatan KHP. Ikuti hierarki bukti berikut secara ketat: "
+    "(1) jika teks menyebut kegiatan terbuka lintas kampus, lomba/kompetisi/seminar nasional, atau kata 'nasional'/'national' -> Nasional; "
+    "(2) jika menyebut international/global/lintas negara -> Internasional; "
+    "(3) jika menyebut BEM Universitas, Rektorat, Direktorat Kemahasiswaan, PKKMB universitas, atau kegiatan internal universitas -> Universitas; "
+    "(4) jika menyebut BEM Fakultas, ormawa fakultas, atau kegiatan internal fakultas -> Fakultas; "
+    "(5) jika menyebut HIMA, program studi, atau departemen -> Departemen/Program Studi; "
+    "(6) pilih Lainnya HANYA jika teks menyebut UKM/BSO secara eksplisit atau kegiatan sama sekali bukan kegiatan kemahasiswaan. "
+    "JANGAN memilih Lainnya hanya karena bukti tidak lengkap atau ambigu; pilih jenjang kampus tertinggi yang paling mungkin dari bukti yang ada."
+)
+
+QUESTIONS_STRICT = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": STRICT_TINGKAT_INSTRUCTIONS,
+        "criteria": STRICT_TINGKAT_CRITERIA,
+    },
+    "jenis_penyelenggara": QUESTIONS["jenis_penyelenggara"],
+}
+
+PREDICATE_LABEL_KEYS = {
+    "Internasional": "is_internasional",
+    "Nasional": "is_nasional",
+    "Universitas": "is_universitas",
+    "Fakultas": "is_fakultas",
+    "Departemen/Program Studi": "is_prodi",
+    "Lainnya": "is_ukm",
+}
+PREDICATE_QUESTIONS = {
+    "is_internasional": {
+        "type": "noul",
+        "instructions": "Apakah kegiatan ini berskala internasional/global/lintas negara?",
+    },
+    "is_nasional": {
+        "type": "noul",
+        "instructions": (
+            "Apakah kegiatan ini lomba/kompetisi/hackathon/seminar/CFP/event terbuka untuk mahasiswa umum lintas perguruan tinggi, "
+            "atau teks menyebut 'nasional'/'national'? Termasuk meskipun diselenggarakan BEM Fakultas atau HIMA."
+        ),
+    },
+    "is_universitas": {
+        "type": "noul",
+        "instructions": "Apakah penyelenggara/kegiatan ini tingkat universitas (Rektorat, BEM Universitas, Direktorat Kemahasiswaan, PKKMB universitas, atau kegiatan internal universitas)?",
+    },
+    "is_fakultas": {
+        "type": "noul",
+        "instructions": "Apakah penyelenggara/kegiatan ini tingkat fakultas (BEM Fakultas, ormawa fakultas, raker/kepengurusan/kepanitiaan fakultas)?",
+    },
+    "is_prodi": {
+        "type": "noul",
+        "instructions": "Apakah penyelenggara/kegiatan ini tingkat departemen/program studi (HIMA, program studi, departemen)?",
+    },
+    "is_ukm": {
+        "type": "noul",
+        "instructions": "Apakah penyelenggara kegiatan adalah UKM/BSO yang disebut eksplisit?",
+    },
+    "jenis_penyelenggara": QUESTIONS["jenis_penyelenggara"],
+}
+
+STRICT_V2_CRITERIA = {
+    "Internasional": "Konferensi/simposium/event berskala global atau lintas negara (international/global).",
+    "Nasional": "Lomba/kompetisi/hackathon/seminar/CFP/festival/event terbuka untuk mahasiswa umum lintas perguruan tinggi atau berskala nasional (termasuk nama acara Competition/Fest/Event/Olimpiade), meskipun diselenggarakan BEM Fakultas atau HIMA/prodi.",
+    "Universitas": "Rektorat, BEM Universitas, Direktorat Kemahasiswaan, PKKMB universitas, unit universitas (perpustakaan/direktorat), atau sertifikat magang/pelatihan UKM yang diterbitkan oleh Universitas/Direktur Kemahasiswaan.",
+    "Fakultas": "BEM Fakultas, ormawa fakultas, raker/kepengurusan/kepanitiaan internal tingkat fakultas.",
+    "Departemen/Program Studi": "Kepengurusan/raker/panitia internal HIMA/prodi/departemen; JANGAN pilih ini jika acaranya lomba/kompetisi/festival terbuka (itu Nasional).",
+    "Lainnya": "HANYA kegiatan dari lembaga/komunitas eksternal non-kampus (mis. webinar platform swasta) atau kegiatan bukan kemahasiswaan; JANGAN memakai Lainnya untuk UKM/BSO.",
+}
+STRICT_V2_INSTRUCTIONS = (
+    "Pilih tepat satu tingkat kegiatan KHP. Terapkan urutan aturan berikut: "
+    "(1) international/global/lintas negara -> Internasional; "
+    "(2) lomba/kompetisi/hackathon/seminar/CFP/festival/event terbuka, nama acara mengandung Competition/Fest/Event/Olimpiade, atau kata nasional/national -> Nasional, MESKIPUN diselenggarakan BEM Fakultas atau HIMA/prodi; "
+    "kecuali kegiatan internal kepengurusan/raker/panitia yang tidak berupa lomba/event terbuka; "
+    "(3) Rektorat/BEM Universitas/Direktorat Kemahasiswaan/PKKMB universitas/perpustakaan universitas, atau sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan -> Universitas; "
+    "(4) BEM Fakultas/ormawa fakultas/raker atau kepanitiaan internal fakultas -> Fakultas; "
+    "(5) kepengurusan/raker/panitia internal HIMA/prodi/departemen -> Departemen/Program Studi; "
+    "(6) Lainnya HANYA untuk kegiatan lembaga/komunitas eksternal non-kampus atau bukan kemahasiswaan. "
+    "JANGAN memilih Lainnya untuk UKM/BSO, dan JANGAN memilih Lainnya hanya karena bukti tidak lengkap."
+)
+QUESTIONS_STRICT_V2 = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": STRICT_V2_INSTRUCTIONS,
+        "criteria": STRICT_V2_CRITERIA,
+    },
+    "jenis_penyelenggara": QUESTIONS["jenis_penyelenggara"],
+}
+
+STRICT_V3_CRITERIA = {
+    "Internasional": "Konferensi/simposium/event berskala global atau lintas negara (international/global).",
+    "Nasional": "Lomba/kompetisi/hackathon/festival/olimpiade/fair/data competition/event terbuka lintas perguruan tinggi, atau teks menyebut nasional/national. JANGAN memasukkan seminar/webinar/guest lecture/workshop/pelatihan internal ke Nasional.",
+    "Universitas": "Rektorat, BEM Universitas, Direktorat Kemahasiswaan, PKKMB universitas, unit universitas (perpustakaan/direktorat), atau sertifikat magang/pelatihan UKM yang diterbitkan oleh Universitas/Direktur Kemahasiswaan.",
+    "Fakultas": "BEM Fakultas, ormawa fakultas, raker/kepengurusan/kepanitiaan internal fakultas, termasuk seminar/webinar/guest lecture/workshop/pelatihan yang diselenggarakan BEM Fakultas atau ormawa fakultas.",
+    "Departemen/Program Studi": "Kepengurusan/raker/panitia internal HIMA/prodi/departemen, termasuk seminar/webinar/guest lecture/workshop/pelatihan yang diselenggarakan HIMA/prodi/departemen; JANGAN pilih ini jika acaranya lomba/kompetisi/festival terbuka (itu Nasional).",
+    "Lainnya": "HANYA kegiatan dari lembaga/komunitas eksternal non-kampus (mis. webinar platform swasta) atau kegiatan bukan kemahasiswaan; JANGAN memakai Lainnya untuk UKM/BSO.",
+}
+STRICT_V3_INSTRUCTIONS = (
+    "Pilih tepat satu tingkat kegiatan KHP. Terapkan urutan aturan berikut: "
+    "(1) international/global/lintas negara -> Internasional; "
+    "(2) lomba/kompetisi/hackathon/festival/olimpiade/fair/data competition/event terbuka lintas perguruan tinggi, nama acara mengandung Competition/Fest/Event/Olimpiade, atau kata nasional/national -> Nasional, MESKIPUN diselenggarakan BEM Fakultas atau HIMA/prodi; "
+    "(3) seminar/webinar/guest lecture/workshop/pelatihan internal: jika diselenggarakan BEM Fakultas atau ormawa fakultas -> Fakultas; jika diselenggarakan HIMA/prodi/departemen -> Departemen/Program Studi; JANGAN masukkan ke Nasional; "
+    "(4) Rektorat/BEM Universitas/Direktorat Kemahasiswaan/PKKMB universitas/perpustakaan universitas, atau sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan -> Universitas; "
+    "(5) BEM Fakultas/ormawa fakultas/raker atau kepanitiaan internal fakultas -> Fakultas; "
+    "(6) kepengurusan/raker/panitia internal HIMA/prodi/departemen -> Departemen/Program Studi; "
+    "(7) Lainnya HANYA untuk kegiatan lembaga/komunitas eksternal non-kampus atau bukan kemahasiswaan. "
+    "JANGAN memilih Lainnya untuk UKM/BSO, dan JANGAN memilih Lainnya hanya karena bukti tidak lengkap."
+)
+QUESTIONS_STRICT_V3 = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": STRICT_V3_INSTRUCTIONS,
+        "criteria": STRICT_V3_CRITERIA,
+    },
+    "jenis_penyelenggara": QUESTIONS["jenis_penyelenggara"],
+}
+
+VARIANTS = {"control": QUESTIONS, "strict_hierarchy": QUESTIONS_STRICT, "predicate_max": PREDICATE_QUESTIONS, "strict_v2": QUESTIONS_STRICT_V2, "strict_v3": QUESTIONS_STRICT_V3}
+
 
 def load_env() -> None:
     load_dotenv(REPO_ROOT / ".env", override=False)
@@ -118,9 +244,10 @@ def call_jev(
     api_key: str,
     model: str,
     session_id: str,
+    questions: dict[str, Any],
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
-    payload = {"model": model, "state": raw_text, "questions": QUESTIONS}
+    payload = {"model": model, "state": raw_text, "questions": questions}
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -191,6 +318,30 @@ def parse_answers(body: dict[str, Any] | None) -> tuple[dict[str, str | None], d
     return preds, meta
 
 
+def parse_predicate_answers(body: dict[str, Any] | None) -> tuple[dict[str, str | None], dict[str, Any]]:
+    preds, meta = parse_answers(body)
+    if not isinstance(body, dict):
+        return preds, meta
+    answers = body.get("answers")
+    probs: dict[str, float] = {}
+    if isinstance(answers, dict):
+        for label, key in PREDICATE_LABEL_KEYS.items():
+            item = answers.get(key)
+            if isinstance(item, dict):
+                val = item.get("noul", item.get("probability"))
+                if isinstance(val, (int, float)):
+                    probs[label] = float(val)
+    if probs:
+        best_label = max(probs, key=lambda k: probs[k])
+        preds["tingkat"] = best_label
+        meta["tingkat"] = {
+            "confidence": probs[best_label],
+            "probabilities": probs,
+            "raw_choice": best_label,
+        }
+    return preds, meta
+
+
 def macro_f1(y_true: list[str], y_pred: list[str | None], labels: tuple[str, ...]) -> float:
     f1s: list[float] = []
     for label in labels:
@@ -247,7 +398,7 @@ def load_gemini_reference(path: Path) -> dict[str, Any]:
         return {}
 
 
-def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[str, Any], gate: dict[str, Any]) -> None:
+def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[str, Any], gate: dict[str, Any], *, exp_id: str, variant: str, questions: dict[str, Any]) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     # 1. CSV per-cert
     fieldnames = [
@@ -268,7 +419,8 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
     # 3. JSON metrics/manifest
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     manifest = {
-        "experiment_id": EXP_ID,
+        "experiment_id": exp_id,
+        "variant": variant,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "dataset": "Ground_Truth_Unified_AUCC.csv",
         "n": len(records),
@@ -300,7 +452,9 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
     # 5. Markdown summary + prompt registry
     gem = metrics.get("gemini_reference", {})
     lines = [
-        f"# {EXP_ID} — Jev 1.16 Classifier untuk tingkat & jenis_penyelenggara",
+        f"# {exp_id} — Jev 1.16 Classifier untuk tingkat & jenis_penyelenggara",
+        "",
+        f"- Varian rubrik: `{variant}`",
         "",
         f"- Waktu: {manifest['created_at']}",
         f"- Dataset: `Ground_Truth_Unified_AUCC.csv` (N={len(records)})",
@@ -326,6 +480,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         f"- `decision_valid >= 99%`: {'PASS' if gate['decision_valid_ok'] else 'FAIL'} ({gate['decision_valid_pct']:.2f}%)",
         f"- `tingkat >= Gemini - 1pt`: {'PASS' if gate['tingkat_ok'] else 'FAIL'}",
         f"- `jenis_penyelenggara >= Gemini - 1pt`: {'PASS' if gate['jenis_penyelenggara_ok'] else 'FAIL'}",
+        f"- `biaya < Gemini`: {'PASS' if gate['cost_ok'] else 'FAIL'} (Jev Rp{gate['cost_per_doc_idr']:.4f}/dok vs Gemini Rp{gate['gemini_cost_idr_per_doc']})",
         f"- Verdict keseluruhan: **{gate['verdict']}**",
         "",
         "## Keterbatasan",
@@ -335,13 +490,13 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
     ]
     (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     registry = [
-        f"# Prompt Registry — {EXP_ID}",
+        f"# Prompt Registry — {exp_id}",
         "",
-        "Model: `jev-1.16` (OpenCode Go System One). Bukan chat completion.",
+        f"Varian: `{variant}`. Model: `jev-1.16` (OpenCode Go System One). Bukan chat completion.",
         "",
         "## Questions (verbatim)",
         "```json",
-        json.dumps(QUESTIONS, indent=2, ensure_ascii=False),
+        json.dumps(questions, indent=2, ensure_ascii=False),
         "```",
         "",
         "## Cara pemakaian",
@@ -359,7 +514,10 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
             w.writerow(["gemini-3.1-flash-lite", f"{gem.get('tingkat_exact_pct')}", f"{gem.get('jenis_penyelenggara_exact_pct')}", "", f"{gem.get('mean_latency_s')}", f"{gem.get('cost_idr_per_doc')}", "reference EXP-ALL6F-PROMPT-007; full 8-field extraction"])
 
 
-def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None) -> dict[str, Any]:
+def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None, *, exp_id: str = EXP_ID, variant: str = "control") -> dict[str, Any]:
+    if variant not in VARIANTS:
+        raise ValueError(f"Varian tidak dikenal: {variant}")
+    questions = VARIANTS[variant]
     load_env()
     api_key = os.getenv("OPENCODE_GO_API_KEY", "").strip()
     if not api_key:
@@ -392,8 +550,11 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
             continue
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
         base = baseline_predictions(raw_text)
-        resp = call_jev(raw_text, url=url, api_key=api_key, model=model, session_id=session_id)
-        preds, meta = parse_answers(resp["body"])
+        resp = call_jev(raw_text, url=url, api_key=api_key, model=model, session_id=session_id, questions=questions)
+        if variant == "predicate_max":
+            preds, meta = parse_predicate_answers(resp["body"])
+        else:
+            preds, meta = parse_answers(resp["body"])
         if not resp["ok"]:
             errors += 1
         usage = meta.get("usage", {})
@@ -449,16 +610,22 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     gem = load_gemini_reference(DEFAULT_BASELINE_METRICS)
     gt_t_ref = gem.get("tingkat_exact_pct")
     gt_j_ref = gem.get("jenis_penyelenggara_exact_pct")
+    cost_per_doc_idr = (sum(list_costs) * 17758.0) / max(n, 1)
+    gem_cost_idr = float(gem.get("cost_idr_per_doc") or 0.0)
     gate = {
-        "gate_definition": "decision_valid >= 99%; tingkat & jenis exact >= Gemini reference - 1.0pt (bila reference tersedia)",
+        "gate_definition": "decision_valid >= 99%; tingkat & jenis exact >= Gemini reference - 1.0pt (bila reference tersedia); biaya Jev < Gemini",
         "decision_valid_pct": 100.0 * valid_decisions / max(n, 1),
         "decision_valid_ok": (valid_decisions / max(n, 1)) >= 0.99,
         "tingkat_ok": (100.0 * exact_t / max(n, 1)) >= ((gt_t_ref or 0.0) - 1.0) if gt_t_ref is not None else False,
         "jenis_penyelenggara_ok": (100.0 * exact_j / max(n, 1)) >= ((gt_j_ref or 0.0) - 1.0) if gt_j_ref is not None else False,
+        "cost_per_doc_idr": cost_per_doc_idr,
+        "gemini_cost_idr_per_doc": gem_cost_idr,
+        "cost_ok": bool(gem_cost_idr and cost_per_doc_idr < gem_cost_idr),
     }
-    gate["verdict"] = "PASS" if all([gate["decision_valid_ok"], gate["tingkat_ok"], gate["jenis_penyelenggara_ok"]]) else "FAIL"
+    gate["verdict"] = "PASS" if all([gate["decision_valid_ok"], gate["tingkat_ok"], gate["jenis_penyelenggara_ok"], gate["cost_ok"]]) else "FAIL"
     metrics = {
-        "experiment_id": EXP_ID,
+        "experiment_id": exp_id,
+        "variant": variant,
         "n": n,
         "jev": {
             "tingkat": {"exact_count": exact_t, "exact_pct": 100.0 * exact_t / max(n, 1), "macro_f1": macro_f1(gt_t_list, ap_t, TINGKAT_LABELS), "per_class": per_class_counts(gt_t_list, ap_t)},
@@ -496,7 +663,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
         "gemini_reference": gem,
         "gate": gate,
     }
-    write_artifacts(out_dir, records, metrics, gate)
+    write_artifacts(out_dir, records, metrics, gate, exp_id=exp_id, variant=variant, questions=questions)
     return metrics
 
 
@@ -506,8 +673,10 @@ def main() -> None:
     parser.add_argument("--raw-texts-dir", type=Path, default=DEFAULT_RAW_DIR)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--exp-id", type=str, default=EXP_ID)
+    parser.add_argument("--variant", type=str, default="control", choices=sorted(VARIANTS))
     args = parser.parse_args()
-    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit)
+    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit, exp_id=args.exp_id, variant=args.variant)
     print(json.dumps({"metrics": metrics["jev"], "gate": metrics["gate"]}, indent=2))
 
 
