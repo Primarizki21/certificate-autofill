@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -486,7 +487,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         "## Keterbatasan",
         "- Ini bukan bukti pengganti Gemini: Jev tidak bisa menghasilkan field teks bebas (nama kegiatan, nomor, penyelenggara, tanggal).",
         "- State Jev adalah raw OCR; tidak ada tool/grounding. Confidence adalah output model, belum terkalibrasi.",
-        "- Data latensi Jev satu request dua pertanyaan; bukan benchmark concurrency 8–16 paralel.",
+        f"- Concurrency yang diuji: {metrics.get('concurrency', 1)} paralel; latensi di atas adalah latensi per request.",
     ]
     (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     registry = [
@@ -514,7 +515,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
             w.writerow(["gemini-3.1-flash-lite", f"{gem.get('tingkat_exact_pct')}", f"{gem.get('jenis_penyelenggara_exact_pct')}", "", f"{gem.get('mean_latency_s')}", f"{gem.get('cost_idr_per_doc')}", "reference EXP-ALL6F-PROMPT-007; full 8-field extraction"])
 
 
-def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None, *, exp_id: str = EXP_ID, variant: str = "control") -> dict[str, Any]:
+def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None, *, exp_id: str = EXP_ID, variant: str = "control", concurrency: int = 1) -> dict[str, Any]:
     if variant not in VARIANTS:
         raise ValueError(f"Varian tidak dikenal: {variant}")
     questions = VARIANTS[variant]
@@ -540,17 +541,33 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     allowance_costs: list[float] = []
     errors = 0
     valid_decisions = 0
-    for idx, row in enumerate(gt_rows, 1):
+    pending: list[tuple[dict[str, str], str, str | None, dict[str, Any] | None, str | None]] = []
+    for row in gt_rows:
         fname = row["Nama File"].strip()
         stem = Path(fname).stem
         raw_path = raw_dir / f"{stem}.txt"
         if not raw_path.exists():
-            records.append({"stem": stem, "error": f"missing_raw_text:{raw_path}", "gt_tingkat": row.get("Tingkat", "").strip(), "gt_jenis_penyelenggara": row.get("Jenis Penyelenggara", "").strip()})
-            errors += 1
+            pending.append((row, stem, None, None, f"missing_raw_text:{raw_path}"))
             continue
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-        base = baseline_predictions(raw_text)
-        resp = call_jev(raw_text, url=url, api_key=api_key, model=model, session_id=session_id, questions=questions)
+        pending.append((row, stem, raw_text, baseline_predictions(raw_text), None))
+    to_call = [p for p in pending if p[2] is not None]
+
+    def _call(item: tuple[dict[str, str], str, str | None, dict[str, Any] | None, str | None]) -> dict[str, Any]:
+        return call_jev(item[2] or "", url=url, api_key=api_key, model=model, session_id=session_id, questions=questions)
+
+    if concurrency > 1:
+        with ThreadPoolExecutor(max_workers=concurrency) as ex:
+            responses = list(ex.map(_call, to_call))
+    else:
+        responses = [_call(p) for p in to_call]
+    resp_iter = iter(responses)
+    for idx, (row, stem, raw_text, base, missing_err) in enumerate(pending, 1):
+        if raw_text is None:
+            records.append({"stem": stem, "error": missing_err, "gt_tingkat": row.get("Tingkat", "").strip(), "gt_jenis_penyelenggara": row.get("Jenis Penyelenggara", "").strip()})
+            errors += 1
+            continue
+        resp = next(resp_iter)
         if variant == "predicate_max":
             preds, meta = parse_predicate_answers(resp["body"])
         else:
@@ -626,6 +643,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     metrics = {
         "experiment_id": exp_id,
         "variant": variant,
+        "concurrency": concurrency,
         "n": n,
         "jev": {
             "tingkat": {"exact_count": exact_t, "exact_pct": 100.0 * exact_t / max(n, 1), "macro_f1": macro_f1(gt_t_list, ap_t, TINGKAT_LABELS), "per_class": per_class_counts(gt_t_list, ap_t)},
@@ -675,8 +693,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--exp-id", type=str, default=EXP_ID)
     parser.add_argument("--variant", type=str, default="control", choices=sorted(VARIANTS))
+    parser.add_argument("--concurrency", type=int, default=1)
     args = parser.parse_args()
-    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit, exp_id=args.exp_id, variant=args.variant)
+    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit, exp_id=args.exp_id, variant=args.variant, concurrency=args.concurrency)
     print(json.dumps({"metrics": metrics["jev"], "gate": metrics["gate"]}, indent=2))
 
 
