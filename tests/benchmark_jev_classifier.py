@@ -12,6 +12,8 @@ import csv
 import json
 import math
 import os
+import random
+import re
 import statistics
 import sys
 import time
@@ -323,7 +325,174 @@ QUESTIONS_STRICT_V6 = {
     "jenis_penyelenggara": QUESTIONS["jenis_penyelenggara"],
 }
 
-VARIANTS = {"control": QUESTIONS, "strict_hierarchy": QUESTIONS_STRICT, "predicate_max": PREDICATE_QUESTIONS, "strict_v2": QUESTIONS_STRICT_V2, "strict_v3": QUESTIONS_STRICT_V3, "strict_v4": QUESTIONS_STRICT_V4, "strict_v5": QUESTIONS_STRICT_V5, "strict_v6": QUESTIONS_STRICT_V6}
+STRICT_V7_CRITERIA = {
+    "Internasional": "Konferensi/simposium/event berskala global atau lintas negara, dibuktikan oleh teks eksplisit international/global/lintas negara.",
+    "Nasional": "Lomba/kompetisi/hackathon/festival/olimpiade/fair/data competition/event terbuka lintas perguruan tinggi, nama acara mengandung Competition/Fest/Event/Olimpiade, atau teks menyebut nasional/national; termasuk program/campaign/kepemimpinan berskala nasional yang diselenggarakan organisasi eksternal non-kampus. JANGAN memasukkan seminar/webinar/guest lecture/workshop/pelatihan internal ke Nasional.",
+    "Universitas": "Rektorat, BEM Universitas, Direktorat Kemahasiswaan, PKKMB universitas, unit universitas, sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan, atau kompetisi internal yang diselenggarakan unit universitas.",
+    "Fakultas": "BEM Fakultas, ormawa fakultas, BSO fakultas, raker/kepengurusan/kepanitiaan internal fakultas, termasuk seminar/webinar/guest lecture/workshop/pelatihan yang diselenggarakan unit fakultas.",
+    "Departemen/Program Studi": "Kepengurusan/raker/panitia internal HIMA/prodi/departemen, termasuk seminar/webinar/guest lecture/workshop/pelatihan yang diselenggarakan HIMA/prodi/departemen; JANGAN pilih ini jika acaranya lomba/kompetisi/festival terbuka (itu Nasional).",
+    "Lainnya": "HANYA jika tidak ada bukti kampus sama sekali (tidak ada nama universitas/fakultas/prodi/BEM/HIMA/UKM/kampus) dan kegiatan berasal dari lembaga/komunitas eksternal non-kampus atau bukan kemahasiswaan; JANGAN memakai Lainnya untuk UKM/BSO kampus atau kegiatan kampus.",
+}
+STRICT_V7_INSTRUCTIONS = (
+    "Pilih tepat satu tingkat kegiatan KHP. Nilai bukti secara berurutan; bukti eksplisit mengalahkan asumsi dari nama acara. "
+    "(1) Teks eksplisit international/global/lintas negara -> Internasional. "
+    "(2) Teks eksplisit nasional/national, atau lomba/kompetisi/hackathon/festival/olimpiade/fair/data competition/event terbuka lintas perguruan tinggi, atau nama acara mengandung Competition/Fest/Event/Olimpiade -> Nasional, MESKIPUN diselenggarakan BEM Fakultas atau HIMA/prodi. "
+    "KECUALI: (a) kompetisi internal yang pesertanya hanya mahasiswa kampus itu dan diselenggarakan unit universitas -> Universitas; (b) festival/kompetisi internal fakultas yang hanya untuk kepanitiaan internal fakultas tanpa bukti peserta umum/lintas kampus -> Fakultas; (c) program/campaign/kepemimpinan berskala nasional oleh organisasi eksternal non-kampus -> Nasional. "
+    "(3) Seminar/webinar/guest lecture/workshop/pelatihan internal: diselenggarakan BEM Fakultas/ormawa/BSO fakultas -> Fakultas; diselenggarakan HIMA/prodi/departemen -> Departemen/Program Studi; JANGAN masukkan ke Nasional. "
+    "(4) Rektorat/BEM Universitas/Direktorat Kemahasiswaan/PKKMB universitas/unit universitas, atau sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan -> Universitas. "
+    "(5) BEM Fakultas/ormawa/BSO fakultas/raker atau kepanitiaan internal fakultas -> Fakultas. "
+    "(6) Kepengurusan/raker/panitia internal HIMA/prodi/departemen -> Departemen/Program Studi. "
+    "(7) Lainnya HANYA jika tidak ada bukti kampus sama sekali dan kegiatan berasal dari lembaga/komunitas eksternal non-kampus atau bukan kemahasiswaan. JANGAN memilih Lainnya untuk UKM/BSO kampus atau kegiatan kampus; jika ada nama kampus tetapi bukti skala tidak jelas, pilih jenjang kampus yang paling didukung bukti dan turunkan keyakinan."
+)
+JENIS_V7_CRITERIA = {
+    "PTN di Indonesia": "Perguruan tinggi negeri di Indonesia dan unit di bawahnya (fakultas, departemen, prodi, BEM, HIMA, UKM).",
+    "PTS di Indonesia": "Perguruan tinggi swasta di Indonesia dan unit di bawahnya.",
+    "PT di luar negeri": "Perguruan tinggi atau universitas di luar wilayah Indonesia.",
+    "Kementerian Negara": "Kementerian atau lembaga pemerintah non-kementerian resmi Republik Indonesia.",
+    "BUMN": "Badan Usaha Milik Negara Republik Indonesia.",
+    "Lembaga/Yayasan lain": "Organisasi nirlaba, yayasan, asosiasi profesi luar kampus, startup, platform edukasi, atau komunitas swasta non-kampus.",
+}
+JENIS_V7_INSTRUCTIONS = (
+    "Pilih tepat satu jenis penyelenggara resmi berdasarkan identitas penyelenggara yang eksplisit, bukan nama penerima atau nama orang. "
+    "Gunakan pengetahuan umum tentang perguruan tinggi Indonesia untuk membedakan PTN dan PTS, tetapi JANGAN menebak PTS hanya karena nama kampus tidak dikenal atau terpotong; jika identitas institusi tidak jelas, pilih berdasarkan bukti terkuat dan turunkan keyakinan. "
+    "Kementerian/LPNK, BUMN, PT luar negeri, dan lembaga/yayasan mengikuti definisi masing-masing."
+)
+QUESTIONS_STRICT_V7 = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": STRICT_V7_INSTRUCTIONS,
+        "criteria": STRICT_V7_CRITERIA,
+    },
+    "jenis_penyelenggara": {
+        "type": "choice",
+        "instructions": JENIS_V7_INSTRUCTIONS,
+        "criteria": JENIS_V7_CRITERIA,
+    },
+}
+STRICT_V7B_CRITERIA = {
+    **STRICT_V7_CRITERIA,
+    "Internasional": "Konferensi/simposium/event berskala global atau lintas negara, dibuktikan oleh teks eksplisit international/global/lintas negara, atau oleh penyelenggara/institusi/venue luar negeri.",
+}
+STRICT_V7B_INSTRUCTIONS = (
+    STRICT_V7_INSTRUCTIONS.replace(
+        "(1) Teks eksplisit international/global/lintas negara -> Internasional. ",
+        "(1) Teks eksplisit international/global/lintas negara, atau penyelenggara/institusi/venue luar negeri -> Internasional. ",
+    ).replace(
+        "(4) Rektorat/BEM Universitas/Direktorat Kemahasiswaan/PKKMB universitas/unit universitas, atau sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan -> Universitas. ",
+        "(4) Rektorat/BEM Universitas/Direktorat Kemahasiswaan/PKKMB universitas/unit universitas, atau sertifikat magang/pelatihan UKM yang diterbitkan Universitas/Direktur Kemahasiswaan -> Universitas. Jika acara adalah PKKMB universitas, pilih Universitas meskipun fakultas yang menandatangani atau menjadi panitia. ",
+    )
+)
+QUESTIONS_STRICT_V7B = {
+    "tingkat": {
+        "type": "choice",
+        "instructions": STRICT_V7B_INSTRUCTIONS,
+        "criteria": STRICT_V7B_CRITERIA,
+    },
+    "jenis_penyelenggara": {
+        "type": "choice",
+        "instructions": JENIS_V7_INSTRUCTIONS,
+        "criteria": JENIS_V7_CRITERIA,
+    },
+}
+VARIANTS = {
+    "control": QUESTIONS,
+    "strict_hierarchy": QUESTIONS_STRICT,
+    "predicate_max": PREDICATE_QUESTIONS,
+    "strict_v2": QUESTIONS_STRICT_V2,
+    "strict_v3": QUESTIONS_STRICT_V3,
+    "strict_v4": QUESTIONS_STRICT_V4,
+    "strict_v5": QUESTIONS_STRICT_V5,
+    "strict_v6": QUESTIONS_STRICT_V6,
+    "strict_v7": QUESTIONS_STRICT_V7,
+    "strict_v7b": QUESTIONS_STRICT_V7B,
+}
+
+ORGANIZER_ABLATION_RE = re.compile(
+    r"universitas|unair|airlangga|bem\b|hima\b|himpunan|fakultas|program studi|departemen|"
+    r"kementerian|kominfo|direktorat|rektorat|lembaga|yayasan|ukm|bso|politeknik|institut|"
+    r"sekolah tinggi|ipb|ub\b|its\b|ugm|unpad|undip|unesa|unsoed|uns\b|stan|stis|telkom|uksw",
+    re.IGNORECASE,
+)
+ENTITY_MUTATIONS = [
+    (re.compile(r"Universitas\s+Airlangga", re.IGNORECASE), "Universitas Negeri Semarang"),
+    (re.compile(r"\bUNAIR\b", re.IGNORECASE), "UNS"),
+    (re.compile(r"Airlangga", re.IGNORECASE), "Semarang"),
+    (re.compile(r"Universitas\s+Brawijaya", re.IGNORECASE), "Universitas Diponegoro"),
+    (re.compile(r"Brawijaya\s+University", re.IGNORECASE), "Diponegoro University"),
+    (re.compile(r"IPB\s+University", re.IGNORECASE), "Universitas Gadjah Mada"),
+    (re.compile(r"\bIPB\b", re.IGNORECASE), "UGM"),
+    (re.compile(r"Fakultas\s+Teknologi\s+Maju\s+dan\s+Multidisiplin", re.IGNORECASE), "Fakultas Sains dan Teknologi"),
+    (re.compile(r"Fakultas\s+Ekonomi\s+dan\s+Bisnis", re.IGNORECASE), "Fakultas Ilmu Sosial dan Ilmu Politik"),
+    (re.compile(r"Fakultas\s+Ilmu\s+Komputer", re.IGNORECASE), "Fakultas Teknik"),
+    (re.compile(r"\bFTMM\b", re.IGNORECASE), "FST"),
+    (re.compile(r"\bFEB\b", re.IGNORECASE), "FISIP"),
+    (re.compile(r"Satya\s+Wacana\s+Christian\s+University", re.IGNORECASE), "Telkom University"),
+    (re.compile(r"\bUKSW\b", re.IGNORECASE), "Telkom University"),
+    (re.compile(r"Airnology", re.IGNORECASE), "InnoNova"),
+    (re.compile(r"Dataquest", re.IGNORECASE), "DataSprint"),
+    (re.compile(r"Gammafest", re.IGNORECASE), "DeltaFest"),
+    (re.compile(r"Sport\s*Fes(?:t)?", re.IGNORECASE), "CampusSportFest"),
+    (re.compile(r"Hology", re.IGNORECASE), "HoloCon"),
+    (re.compile(r"GRADIANT", re.IGNORECASE), "ASCEND"),
+    (re.compile(r"GELAR\s+RASA", re.IGNORECASE), "GELAR KARYA"),
+    (re.compile(r"BINARY", re.IGNORECASE), "FOUNDATION"),
+    (re.compile(r"SIDConnect", re.IGNORECASE), "TalentBridge"),
+    (re.compile(r"FIT\s+COMPETITION", re.IGNORECASE), "NEXT COMPETITION"),
+    (re.compile(r"BLUE\s+TECHNO\s+FESTIVAL", re.IGNORECASE), "GREEN TECHNO FESTIVAL"),
+]
+NOISE_CONFUSIONS = {"5": "S", "8": "B", "0": "O", "1": "I"}
+
+
+def state_for_input(raw_text: str, state_mode: str) -> str:
+    if state_mode == "raw":
+        return raw_text
+    from app.services.field_extractor import extract_certificate_fields
+
+    fields = extract_certificate_fields(raw_text)
+    rows: list[str] = []
+    for label, key in (
+        ("Peran", "raw_role"),
+        ("Nama kegiatan", "nama_kegiatan_sertifikasi"),
+        ("Penyelenggara", "penyelenggara_kegiatan"),
+        ("Nomor", "nomor_bukti_fisik_nomor_sertifikasi"),
+        ("Tanggal mulai", "waktu_mulai_pelaksanaan"),
+        ("Tanggal selesai", "waktu_selesai_pelaksanaan"),
+    ):
+        value = getattr(fields.get(key), "value", fields.get(key))
+        if value:
+            rows.append(f"{label}: {value}")
+    if not rows:
+        return raw_text
+    return raw_text.strip() + "\n\n[BUKTI EKSTRAKSI]\n" + "\n".join(rows)
+
+
+def apply_ood_transform(raw_text: str, stem: str, ood_transform: str) -> str:
+    if ood_transform == "none":
+        return raw_text
+    if ood_transform == "entity":
+        text = raw_text
+        for pattern, replacement in ENTITY_MUTATIONS:
+            text = pattern.sub(replacement, text)
+        return text
+    if ood_transform == "organizer_ablation":
+        return ORGANIZER_ABLATION_RE.sub("[PENYELENGGARA_DIHAPUS]", raw_text)
+    if ood_transform.startswith("noise"):
+        level = int(ood_transform.removeprefix("noise")) / 100.0
+        rng = random.Random(f"{stem}:{level}")
+        chars = list(raw_text)
+        for i, ch in enumerate(chars):
+            if ch.isalnum() and rng.random() < level and ch in NOISE_CONFUSIONS:
+                chars[i] = NOISE_CONFUSIONS[ch]
+        out = "".join(chars)
+        parts = out.split(" ")
+        merged = [parts[0]]
+        for word in parts[1:]:
+            if word and rng.random() < level * 0.1:
+                merged[-1] += word
+            else:
+                merged.append(word)
+        return " ".join(merged)
+    raise ValueError(f"Transform OOD tidak dikenal: {ood_transform}")
 
 
 def load_env() -> None:
@@ -465,6 +634,28 @@ def per_class_counts(y_true: list[str], y_pred: list[str | None]) -> dict[str, d
     return out
 
 
+def review_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for field in ("tingkat", "jenis_penyelenggara"):
+        rows = [
+            (float(r[f"conf_{field}"]), bool(r[f"ok_{field}"]))
+            for r in records
+            if r.get(f"conf_{field}") is not None
+        ]
+        wrong = sum(1 for _, ok in rows if not ok)
+        thresholds: dict[str, Any] = {}
+        for threshold in (0.5, 0.6, 0.7, 0.8, 0.9):
+            review = sum(1 for conf, _ in rows if conf < threshold)
+            caught = sum(1 for conf, ok in rows if conf < threshold and not ok)
+            thresholds[str(threshold)] = {
+                "review_count": review,
+                "review_pct": 100.0 * review / max(len(rows), 1),
+                "error_capture_pct": 100.0 * caught / max(wrong, 1),
+            }
+        out[field] = {"wrong_count": wrong, "thresholds": thresholds}
+    return out
+
+
 def baseline_predictions(raw_text: str) -> dict[str, str | None]:
     fields = extract_certificate_fields(raw_text)
     combined = apply_combined_v4_2(fields, raw_text)
@@ -508,6 +699,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         "gt_jenis_penyelenggara", "pred_jenis_penyelenggara", "ok_jenis_penyelenggara", "conf_jenis_penyelenggara",
         "offline_tingkat", "offline_jenis_penyelenggara", "router_tingkat", "router_rule",
         "latency_s", "input_tokens", "output_tokens", "list_cost_usd", "allowance_usd", "error",
+        "raw_len", "state_mode", "ood_transform", "state_sha256",
     ]
     with open(out_dir / "per_cert_results.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fieldnames)
@@ -529,6 +721,8 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         "raw_texts_dir": str(DEFAULT_RAW_DIR.relative_to(REPO_ROOT)),
         "model": os.getenv("OPENCODE_GO_MODEL", "jev-1.16"),
         "endpoint": os.getenv("OPENCODE_GO_BASE_URL", DEFAULT_URL),
+        "state_mode": metrics.get("state_mode", "raw"),
+        "ood_transform": metrics.get("ood_transform", "none"),
         "gate": gate,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -602,7 +796,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         "```",
         "",
         "## Cara pemakaian",
-        "`state` = teks raw OCR mentah dari corpus `docs/experiments/EXP-ALL6F-PROMPT-001/raw_texts` (dipakai identik untuk semua dokumen).",
+        f"`state` = raw OCR dari corpus `docs/experiments/EXP-ALL6F-PROMPT-001/raw_texts` dengan state_mode=`{metrics.get('state_mode', 'raw')}` dan ood_transform=`{metrics.get('ood_transform', 'none')}`.",
         "Endpoint: `POST https://opencode.ai/inference/go/systemone/v1/systemone`; header `Authorization: Bearer <OPENCODE_GO_API_KEY>`, `x-opencode-session`, `User-Agent`.",
     ]
     (out_dir / "prompt_registry.md").write_text("\n".join(registry) + "\n", encoding="utf-8")
@@ -616,7 +810,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
             w.writerow(["gemini-3.1-flash-lite", f"{gem.get('tingkat_exact_pct')}", f"{gem.get('jenis_penyelenggara_exact_pct')}", "", f"{gem.get('mean_latency_s')}", f"{gem.get('cost_idr_per_doc')}", "reference EXP-ALL6F-PROMPT-007; full 8-field extraction"])
 
 
-def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None, *, exp_id: str = EXP_ID, variant: str = "control", concurrency: int = 1) -> dict[str, Any]:
+def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None = None, *, exp_id: str = EXP_ID, variant: str = "control", concurrency: int = 1, state_mode: str = "raw", ood_transform: str = "none") -> dict[str, Any]:
     if variant not in VARIANTS:
         raise ValueError(f"Varian tidak dikenal: {variant}")
     questions = VARIANTS[variant]
@@ -642,20 +836,22 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     allowance_costs: list[float] = []
     errors = 0
     valid_decisions = 0
-    pending: list[tuple[dict[str, str], str, str | None, dict[str, Any] | None, str | None]] = []
+    pending: list[tuple[dict[str, str], str, str | None, str | None, dict[str, Any] | None, str | None]] = []
     for row in gt_rows:
         fname = row["Nama File"].strip()
         stem = Path(fname).stem
         raw_path = raw_dir / f"{stem}.txt"
         if not raw_path.exists():
-            pending.append((row, stem, None, None, f"missing_raw_text:{raw_path}"))
+            pending.append((row, stem, None, None, None, f"missing_raw_text:{raw_path}"))
             continue
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-        pending.append((row, stem, raw_text, baseline_predictions(raw_text), None))
+        transformed = apply_ood_transform(raw_text, stem, ood_transform)
+        state_text = state_for_input(transformed, state_mode)
+        pending.append((row, stem, raw_text, state_text, baseline_predictions(raw_text), None))
     to_call = [p for p in pending if p[2] is not None]
 
-    def _call(item: tuple[dict[str, str], str, str | None, dict[str, Any] | None, str | None]) -> dict[str, Any]:
-        return call_jev(item[2] or "", url=url, api_key=api_key, model=model, session_id=session_id, questions=questions)
+    def _call(item: tuple[dict[str, str], str, str | None, str | None, dict[str, Any] | None, str | None]) -> dict[str, Any]:
+        return call_jev(item[3] or "", url=url, api_key=api_key, model=model, session_id=session_id, questions=questions)
 
     if concurrency > 1:
         with ThreadPoolExecutor(max_workers=concurrency) as ex:
@@ -663,7 +859,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     else:
         responses = [_call(p) for p in to_call]
     resp_iter = iter(responses)
-    for idx, (row, stem, raw_text, base, missing_err) in enumerate(pending, 1):
+    for idx, (row, stem, raw_text, state_text, base, missing_err) in enumerate(pending, 1):
         if raw_text is None:
             records.append({"stem": stem, "error": missing_err, "gt_tingkat": row.get("Tingkat", "").strip(), "gt_jenis_penyelenggara": row.get("Jenis Penyelenggara", "").strip()})
             errors += 1
@@ -711,6 +907,10 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
             "tingkat_meta": meta.get("tingkat"),
             "jenis_penyelenggara_meta": meta.get("jenis_penyelenggara"),
             "raw_text_sha256": __import__("hashlib").sha256(raw_text.encode("utf-8")).hexdigest()[:16],
+            "raw_len": len(raw_text),
+            "state_mode": state_mode,
+            "ood_transform": ood_transform,
+            "state_sha256": __import__("hashlib").sha256((state_text or raw_text).encode("utf-8")).hexdigest()[:16],
         })
         if idx % 10 == 0 or idx == len(gt_rows):
             print(f"[{idx}/{len(gt_rows)}] last={stem} ok_t={records[-1]['ok_tingkat']} ok_j={records[-1]['ok_jenis_penyelenggara']} lat={lat:.2f}s", flush=True)
@@ -744,6 +944,8 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     metrics = {
         "experiment_id": exp_id,
         "variant": variant,
+        "state_mode": state_mode,
+        "ood_transform": ood_transform,
         "concurrency": concurrency,
         "n": n,
         "jev": {
@@ -780,6 +982,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
             "unrouted_count": unrouted,
         },
         "gemini_reference": gem,
+        "review": review_summary(records),
         "gate": gate,
     }
     write_artifacts(out_dir, records, metrics, gate, exp_id=exp_id, variant=variant, questions=questions)
@@ -795,8 +998,10 @@ def main() -> None:
     parser.add_argument("--exp-id", type=str, default=EXP_ID)
     parser.add_argument("--variant", type=str, default="control", choices=sorted(VARIANTS))
     parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--state-mode", type=str, default="raw", choices=["raw", "evidence"])
+    parser.add_argument("--ood-transform", type=str, default="none", choices=["none", "entity", "noise10", "noise25", "noise50", "organizer_ablation"])
     args = parser.parse_args()
-    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit, exp_id=args.exp_id, variant=args.variant, concurrency=args.concurrency)
+    metrics = run_benchmark(args.out_dir, args.gt_csv, args.raw_texts_dir, limit=args.limit, exp_id=args.exp_id, variant=args.variant, concurrency=args.concurrency, state_mode=args.state_mode, ood_transform=args.ood_transform)
     print(json.dumps({"metrics": metrics["jev"], "gate": metrics["gate"]}, indent=2))
 
 
