@@ -1,8 +1,26 @@
 import re
 
 from app.config import settings
-from app.master_data import BUMN_KEYWORDS, FOREIGN_UNIVERSITY_HINTS, PTN_KEYWORDS, PTS_KEYWORDS
+from app.master_data import (
+    BUMN_KEYWORDS,
+    FOREIGN_UNIVERSITY_HINTS,
+    KHP_ACTIVITY_MASTER,
+    KHP_MASTER_OPTIONS,
+    KHP_ROLE_MASTER,
+    PTN_KEYWORDS,
+    PTS_KEYWORDS,
+)
 from app.services.field_extractor import ExtractedValue
+
+_KHP_GROUP_LABELS = {
+    int(option["id"]): str(option["label"])
+    for option in KHP_MASTER_OPTIONS["kelompok_kegiatan"]
+}
+_KHP_GROUP_BY_ACTIVITY = {
+    label: _KHP_GROUP_LABELS.get(int(group_id))
+    for _, label, group_id in KHP_ACTIVITY_MASTER
+}
+_KHP_ROLE_LABELS = {label for _, label in KHP_ROLE_MASTER}
 OPTIONAL_EMPTY_FIELDS = frozenset(
     {
         "waktu_mulai_pelaksanaan",
@@ -31,9 +49,19 @@ def map_fields_to_form(extracted: dict[str, ExtractedValue], tahun_akademik: str
     mapped["tahun_akademik"] = ExtractedValue(tahun_akademik, 1.0, "user_input")
     mapped["bukti_fisik"] = ExtractedValue(bukti_fisik or "Sertifikat", 1.0, "user_input")
 
-    kelompok, jenis = map_kelompok_dan_jenis(upper, role_upper, activity, organizer)
-    mapped["kelompok_kegiatan"] = ExtractedValue(kelompok, 0.86, "rule_mapper")
-    mapped["jenis_kegiatan"] = ExtractedValue(jenis, 0.86, "rule_mapper")
+    extracted_activity = extracted.get("jenis_kegiatan")
+    if extracted_activity is not None and extracted_activity.value in _KHP_GROUP_BY_ACTIVITY:
+        mapped["jenis_kegiatan"] = extracted_activity
+        group_label = _KHP_GROUP_BY_ACTIVITY.get(str(extracted_activity.value))
+        mapped["kelompok_kegiatan"] = ExtractedValue(
+            group_label,
+            extracted_activity.confidence,
+            extracted_activity.source,
+        )
+    else:
+        kelompok, jenis = map_kelompok_dan_jenis(upper, role_upper, activity, organizer)
+        mapped["kelompok_kegiatan"] = ExtractedValue(kelompok, 0.86, "rule_mapper")
+        mapped["jenis_kegiatan"] = ExtractedValue(jenis, 0.86, "rule_mapper")
 
     if "tingkat" in extracted and extracted["tingkat"].value:
         mapped["tingkat"] = extracted["tingkat"]
@@ -42,8 +70,14 @@ def map_fields_to_form(extracted: dict[str, ExtractedValue], tahun_akademik: str
         tingkat, tingkat_conf = map_tingkat_v8(full_text, organizer, upper, activity, raw_role)
         mapped["tingkat"] = ExtractedValue(tingkat, tingkat_conf, "rule_mapper")
 
-    jabatan = map_jabatan(raw_role)
-    mapped["prestasi_partisipasi_jabatan"] = ExtractedValue(jabatan, 0.84 if jabatan else 0.0, "rule_mapper")
+    extracted_role = extracted.get("prestasi_partisipasi_jabatan")
+    if extracted_role is not None and extracted_role.value in _KHP_ROLE_LABELS:
+        mapped["prestasi_partisipasi_jabatan"] = extracted_role
+    else:
+        jabatan = map_jabatan(raw_role)
+        mapped["prestasi_partisipasi_jabatan"] = ExtractedValue(
+            jabatan, 0.84 if jabatan else 0.0, "rule_mapper"
+        )
 
     passthrough_fields = [
         "nama_kegiatan_sertifikasi",
