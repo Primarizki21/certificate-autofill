@@ -5,6 +5,16 @@ from tests import benchmark_jev_gemini_6f as bench
 from tests import benchmark_jev_lazy_fallback as lazy_bench
 
 
+def test_production_6f_prompt_matches_benchmark_candidate() -> None:
+    from app.services.gemini_extractor import (
+        SYSTEM_INSTRUCTION_6F,
+        USER_PROMPT_TEMPLATE_6F,
+    )
+
+    assert SYSTEM_INSTRUCTION_6F == bench.GEMINI_6F_SYSTEM
+    assert USER_PROMPT_TEMPLATE_6F == bench.GEMINI_6F_USER
+
+
 def test_6f_candidate_prompt_excludes_classification_fields() -> None:
     assert "tingkat" not in bench.GEMINI_6F_USER
     assert "jenis_penyelenggara" not in bench.GEMINI_6F_USER

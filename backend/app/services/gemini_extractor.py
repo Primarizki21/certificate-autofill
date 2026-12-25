@@ -267,6 +267,42 @@ Ekstrak 8 field berikut dalam format JSON:
   "raw_role": string atau null
 }}
 """
+SYSTEM_INSTRUCTION_6F = """Anda adalah asisten ekstraksi data sertifikat akademik resmi untuk pengisian form Kartu Hasil Prestasi (KHP).
+Tugas Anda: mengekstrak informasi faktual dari teks OCR mentah sertifikat ke dalam format JSON yang presisi.
+
+Aturan Wajib:
+1. Ekstrak HANYA informasi yang tertulis di teks OCR sertifikat. Jangan berhalusinasi atau menambahkan asumsi.
+2. Format Tanggal (waktu_mulai_pelaksanaan dan waktu_selesai_pelaksanaan):
+   - Wajib format angka "DD/MM/YYYY" (contoh: "24/08/2024").
+   - Jika rentang tanggal, pisahkan tanggal mulai dan tanggal selesai.
+   - Jika hanya tertulis satu tanggal pelaksanaan, isi waktu_mulai_pelaksanaan dan waktu_selesai_pelaksanaan dengan tanggal yang sama.
+   - Jika tidak ada tanggal, isi null.
+3. Nomor Sertifikat (nomor_bukti_fisik_nomor_sertifikasi):
+   - Ambil nomor resmi sertifikat secara utuh dan lengkap beserta seluruh tanda garis miring (/), titik (.), atau tanda hubung (-) (contoh: "123/UN3.1/KM/2024").
+   - Jika tidak ada nomor, isi null.
+4. Penyelenggara Kegiatan (penyelenggara_kegiatan):
+   - Nama organisasi, institusi, lembaga, atau panitia pelaksana (contoh: "BEM FTMM Universitas Airlangga", "Himpunan Mahasiswa Teknologi Sains Data").
+   - JANGAN sebut nama orang perorangan atau nama penerima sertifikat.
+5. Peran (raw_role):
+   - Peran partisipasi penerima sertifikat jika tertulis: "Peserta", "Panitia", "Juara", "Pembicara", "Pengurus", atau "Anggota". Jika tidak tertulis, isi null.
+"""
+
+USER_PROMPT_TEMPLATE_6F = """Berikut adalah teks OCR mentah dari sebuah dokumen sertifikat:
+--- TEKS OCR AWAL ---
+{raw_ocr_text}
+--- TEKS OCR AKHIR ---
+
+Ekstrak 6 field berikut dalam format JSON:
+{{
+  "nama_kegiatan_sertifikasi": string atau null,
+  "nomor_bukti_fisik_nomor_sertifikasi": string atau null,
+  "penyelenggara_kegiatan": string atau null,
+  "waktu_mulai_pelaksanaan": "DD/MM/YYYY" atau null,
+  "waktu_selesai_pelaksanaan": "DD/MM/YYYY" atau null,
+  "raw_role": string atau null
+}}
+"""
+
 KHP_STAGING_SYSTEM_INSTRUCTION = f"""Anda adalah ekstraktor fakta sertifikat untuk staging KHP yang memakai master data resmi.
 Ekstrak hanya teks OCR. Jangan mengarang nilai atau mengubah nama kegiatan bebas.
 
@@ -515,6 +551,7 @@ def extract_fields_with_gemini(
     timeout_s: float | None = None,
     khp_master_staging: bool = False,
     include_jenis_penyelenggara: bool = True,
+    include_tingkat: bool = True,
 ) -> tuple[dict[str, ExtractedValue] | None, dict[str, Any]]:
     """Ekstraksi teks mentah via Gemini REST API tanpa mencatat isi dokumen."""
     target_model = model or settings.google_gemini_model
@@ -538,7 +575,10 @@ def extract_fields_with_gemini(
     endpoint_url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
     )
-    if include_jenis_penyelenggara:
+    if not include_tingkat and not include_jenis_penyelenggara:
+        prompt_template = USER_PROMPT_TEMPLATE_6F
+        system_instruction = SYSTEM_INSTRUCTION_6F
+    elif include_jenis_penyelenggara:
         prompt_template = (
             KHP_STAGING_USER_PROMPT_TEMPLATE
             if khp_master_staging

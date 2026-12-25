@@ -110,6 +110,12 @@ class Settings:
     jev_classifier_mode: str = os.getenv("JEV_CLASSIFIER_MODE", "off").lower()
     jev_timeout_seconds: float = float(os.getenv("JEV_TIMEOUT_SECONDS", "8.0"))
     jev_max_retries: int = int(os.getenv("JEV_MAX_RETRIES", "1"))
+    jev_circuit_failure_threshold: int = int(
+        os.getenv("JEV_CIRCUIT_FAILURE_THRESHOLD", "2")
+    )
+    jev_circuit_cooldown_seconds: float = float(
+        os.getenv("JEV_CIRCUIT_COOLDOWN_SECONDS", "60.0")
+    )
     admin_username: str = os.getenv("ADMIN_USERNAME", "admin")
     admin_password: str = os.getenv("ADMIN_PASSWORD", "")
     # API Key Authentication (prefix sk-, optional for internal mode)
