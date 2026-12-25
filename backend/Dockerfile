@@ -55,7 +55,7 @@ COPY --chown=appuser:appuser alembic.ini /app/alembic.ini
 # models at runtime. No `|| true`: a failed download must fail the build.
 USER appuser
 RUN python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR()"
-RUN python -c "import indra_ocr; indra_ocr.load(threads=2)"
+RUN python -c "import indra_ocr; indra_ocr.load(threads=2, math=False)"
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://localhost:8000/healthz || exit 1

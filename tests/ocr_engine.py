@@ -184,7 +184,7 @@ def _get_indra():
     global _indra_engine
     if _indra_engine is None:
         import indra_ocr
-        _indra_engine = indra_ocr.load(threads=4)
+        _indra_engine = indra_ocr.load(threads=4, math=False)
     return _indra_engine
 
 
