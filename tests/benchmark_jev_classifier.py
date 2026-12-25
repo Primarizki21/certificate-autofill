@@ -476,6 +476,14 @@ QUESTIONS_STRICT_V8_AUCC_COMPACT = {
         "criteria": AUCC_ROLE_CRITERIA_COMPACT,
     },
 }
+QUESTIONS_STRICT_V8_AUCC_COMPACT_V2 = {
+    **QUESTIONS_STRICT_V8_AUCC_COMPACT,
+    "jenis_penyelenggara": {
+        "type": "choice",
+        "instructions": JENIS_V7_INSTRUCTIONS,
+        "criteria": JENIS_V7_CRITERIA,
+    },
+}
 VARIANTS = {
     "control": QUESTIONS,
     "strict_hierarchy": QUESTIONS_STRICT,
@@ -489,6 +497,7 @@ VARIANTS = {
     "strict_v7b": QUESTIONS_STRICT_V7B,
     "strict_v8_aucc": QUESTIONS_STRICT_V8_AUCC,
     "strict_v8_aucc_compact": QUESTIONS_STRICT_V8_AUCC_COMPACT,
+    "strict_v8_aucc_compact_v2": QUESTIONS_STRICT_V8_AUCC_COMPACT_V2,
 }
 
 ORGANIZER_ABLATION_RE = re.compile(
