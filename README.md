@@ -178,6 +178,14 @@ Pipeline ekstraksi dapat disesuaikan melalui environment variable di file `.env`
 | `GOOGLE_API_KEY` | *(kosong)* | Kunci Google AI Studio API Anda |
 | `GOOGLE_GEMINI_MODEL` | `gemini-3.1-flash-lite` | Model Gemini yang digunakan (`gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`, `gemini-2.5-flash`) |
 | `GEMINI_TIMEOUT_SECONDS` | `30.0` | Batas waktu timeout pemanggilan API Gemini sebelum fallback |
+| `JEV_CLASSIFIER_MODE` | `off` | Mode classifier Jev: `off`, `shadow`, atau `primary`. Pada `primary`, Jev sehat memakai Gemini 6F + Jev 4F paralel; fallback otomatis ke Gemini 8F + aturan deterministik saat Jev tidak tersedia atau circuit terbuka |
+| `OPENCODE_GO_API_KEY` | *(kosong)* | Kunci API OpenCode Go System One untuk Jev |
+| `OPENCODE_GO_BASE_URL` | `https://opencode.ai/inference/go/systemone/v1/systemone` | Base URL classifier Jev |
+| `OPENCODE_GO_MODEL` | `jev-1.16` | Model classifier Jev |
+| `JEV_TIMEOUT_SECONDS` | `8.0` | Batas waktu pemanggilan Jev |
+| `JEV_MAX_RETRIES` | `1` | Jumlah retry HTTP Jev |
+| `JEV_CIRCUIT_FAILURE_THRESHOLD` | `2` | Jumlah kegagalan beruntun sebelum circuit breaker membuka fallback Gemini 8F |
+| `JEV_CIRCUIT_COOLDOWN_SECONDS` | `60.0` | Lama circuit terbuka sebelum satu request probe Jev dijalankan |
 | `ENABLE_KHP_MASTER_STAGING` | `true` | Mengaktifkan resolusi master data resmi universitas, autofill 9-field KHP, dan UI cascading filter |
 | `ENABLE_COMBINED_V4_2` | `true` | Pipeline offline rule-based resmi saat Gemini tidak aktif atau kuota habis |
 | `PROCESSING_MODE` | `background` | Mode eksekusi job (`background`: FastAPI BackgroundTasks, `sync`: langsung, `db_worker`: polling DB) |
@@ -208,6 +216,8 @@ Pipeline ekstraksi dapat disesuaikan melalui environment variable di file `.env`
 | `ADMIN_PASSWORD` | *(wajib disetel)* | **Wajib diisi dengan kata sandi kuat.** Jangan gunakan password sederhana di server/publik |
 | `API_KEYS` | *(kosong)* | Kunci API resmi (prefix `sk-`, dipisahkan koma) untuk integrasi `/api/v1/extract` |
 | `REQUIRE_API_KEY` | `false` | Mewajibkan otentikasi API Key pada endpoint `/api/v1/extract` (aktifkan di jaringan publik) |
+
+> Routing dinamis (`JEV_CLASSIFIER_MODE=primary`): saat Jev sehat, Gemini diminta mengekstrak 6 field fakta (`6f`) dan Jev mengisi `tingkat`, `jenis_penyelenggara`, `jenis_kegiatan`, serta `prestasi_partisipasi_jabatan`. Jika Jev gagal atau timeout, circuit breaker membuka setelah `JEV_CIRCUIT_FAILURE_THRESHOLD` kegagalan beruntun dan request berikutnya memakai Gemini 8F + aturan deterministik tanpa memanggil Jev. Setelah cooldown, satu request probe memulihkan jalur 6F + Jev bila sukses. Circuit breaker bersifat per proses worker. Default tetap `off`; produksi harus menyetel `JEV_CLASSIFIER_MODE=primary` dan `OPENCODE_GO_API_KEY`.
 
 ### Storage Sementara dan Manajemen File
 PDF hanya berada sementara di `UPLOAD_TEMP_DIR`; database PostgreSQL hanya menyimpan metadata teks dan hasil ekstraksi form, bukan data bytes PDF atau file OCR mentah.

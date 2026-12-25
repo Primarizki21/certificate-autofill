@@ -5,6 +5,7 @@ from typing import Any
 from app.config import settings
 from app.services.field_extractor import ExtractedValue, extract_certificate_fields
 from app.services.form_mapper import map_fields_to_form
+from app.services.jev_circuit import JEV_CIRCUIT
 from app.services.ocr_fallback import extract_text_with_ocr
 from app.services.organizer_boundary import apply_organizer_boundary
 from app.services.pdf_fast_path import extract_text_with_pymupdf
@@ -139,6 +140,20 @@ def _jev_exception_meta(exc: Exception) -> dict[str, Any]:
     }
 
 
+def _jev_unavailable_meta(reason: str) -> dict[str, Any]:
+    return {
+        "status": "skipped",
+        "jev_status": "skipped",
+        "model": settings.opencode_go_model,
+        "fallback_reason": reason,
+        "error": None,
+        "error_type": None,
+        "latency_s": 0.0,
+        "calls_count": 0,
+        "applied_fields": [],
+    }
+
+
 def _apply_jev_fields(
     extracted: dict[str, ExtractedValue],
     jev_fields: dict[str, ExtractedValue] | None,
@@ -267,13 +282,32 @@ def run_extraction_pipeline(
     gemini_call_meta: dict[str, Any] | None = None
     jev_fields: dict[str, ExtractedValue] | None = None
     jev_meta: dict[str, Any] | None = None
-    if should_call_gemini and should_call_jev:
+    gemini_prompt_variant = "8f"
+    jev_parallel_allowed = should_call_jev
+    if should_call_gemini and jev_mode == "primary":
+        jev_parallel_allowed, jev_block_reason = JEV_CIRCUIT.should_attempt(
+            key_configured=bool(settings.opencode_go_api_key),
+            cooldown_seconds=settings.jev_circuit_cooldown_seconds,
+        )
+        if not jev_parallel_allowed:
+            jev_meta = _jev_unavailable_meta(jev_block_reason or "circuit_open")
+            logger.info("Jev unavailable (%s); routing Gemini 8F", jev_block_reason)
+    if should_call_gemini and should_call_jev and jev_parallel_allowed:
         from concurrent.futures import ThreadPoolExecutor
         from app.services.gemini_extractor import extract_fields_with_gemini
         from app.services.jev_classifier import classify_fields
 
+        gemini_kwargs: dict[str, Any] = {}
+        if jev_mode == "primary":
+            gemini_kwargs = {
+                "include_jenis_penyelenggara": False,
+                "include_tingkat": False,
+            }
+            gemini_prompt_variant = "6f"
         with ThreadPoolExecutor(max_workers=2) as pool:
-            gemini_future = pool.submit(extract_fields_with_gemini, raw_text)
+            gemini_future = pool.submit(
+                extract_fields_with_gemini, raw_text, **gemini_kwargs
+            )
             jev_future = pool.submit(classify_fields, raw_text)
             try:
                 gemini_extracted, gemini_call_meta = gemini_future.result()
@@ -285,6 +319,14 @@ def run_extraction_pipeline(
             except Exception as exc:
                 logger.exception("Jev classifier call failed")
                 jev_fields, jev_meta = None, _jev_exception_meta(exc)
+        if jev_mode == "primary":
+            jev_status = str((jev_meta or {}).get("status") or "error")
+            if jev_status != "skipped":
+                JEV_CIRCUIT.record_result(
+                    success=jev_status == "success",
+                    failure_threshold=settings.jev_circuit_failure_threshold,
+                    cooldown_seconds=settings.jev_circuit_cooldown_seconds,
+                )
     elif should_call_gemini:
         from app.services.gemini_extractor import extract_fields_with_gemini
 
@@ -311,6 +353,7 @@ def run_extraction_pipeline(
             model=settings.google_gemini_model,
             extracted_available=gemini_extracted is not None,
         )
+        gemini_meta["prompt_variant"] = gemini_prompt_variant
         raw_json = gemini_meta
         if gemini_extracted is not None:
             review_annotations = _build_semantic_review(raw_text, gemini_extracted)

@@ -20,7 +20,9 @@ from app.config import settings
 from app.services.field_extractor import ExtractedValue
 from app.services.gemini_extractor import (
     SYSTEM_INSTRUCTION,
+    SYSTEM_INSTRUCTION_6F,
     USER_PROMPT_TEMPLATE,
+    USER_PROMPT_TEMPLATE_6F,
     extract_fields_with_gemini,
     normalize_llm_json,
     standardize_date,
@@ -47,6 +49,71 @@ class TestGeminiExtractorProduction:
         assert standardize_date("15 Oktober 2024") == "15/10/2024"
         assert standardize_date("October 15, 2024") == "15/10/2024"
         assert standardize_date(None) is None
+
+    def test_extract_sends_production_6f_prompt(self, monkeypatch):
+        import json
+        import urllib.request
+
+        raw_text = "Sertifikat Seminar Nasional 2024"
+        captured: dict[str, object] = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                content = {
+                    "nama_kegiatan_sertifikasi": "Seminar Nasional 2024",
+                    "nomor_bukti_fisik_nomor_sertifikasi": None,
+                    "penyelenggara_kegiatan": None,
+                    "waktu_mulai_pelaksanaan": None,
+                    "waktu_selesai_pelaksanaan": None,
+                    "raw_role": "Peserta",
+                }
+                return json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [{"text": json.dumps(content)}]
+                                }
+                            }
+                        ],
+                        "usageMetadata": {
+                            "promptTokenCount": 10,
+                            "candidatesTokenCount": 5,
+                        },
+                    }
+                ).encode("utf-8")
+
+        def fake_urlopen(request, timeout=None):
+            captured["payload"] = json.loads(request.data)
+            return FakeResponse()
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+        extracted, meta = extract_fields_with_gemini(
+            raw_text,
+            api_key="dummy-key",
+            include_jenis_penyelenggara=False,
+            include_tingkat=False,
+        )
+
+        payload = captured["payload"]
+        assert payload["systemInstruction"]["parts"][0]["text"] == SYSTEM_INSTRUCTION_6F
+        assert payload["contents"][0]["parts"][0]["text"] == USER_PROMPT_TEMPLATE_6F.format(
+            raw_ocr_text=raw_text
+        )
+        assert "tingkat" not in payload["contents"][0]["parts"][0]["text"]
+        assert meta["status"] == "success"
+        assert extracted is not None
+        assert extracted["nama_kegiatan_sertifikasi"].value == "Seminar Nasional 2024"
+        assert extracted["raw_role"].value == "Peserta"
+        assert extracted["tingkat"].value is None
+        assert extracted["jenis_penyelenggara"].value is None
 
     def test_normalize_llm_json_fields(self):
         """Uji normalisasi dict LLM ke format form KHP."""
