@@ -45,6 +45,7 @@ from app.services.aucc_catalog import get_default_aucc_catalog
 from app.services.combined_extractor import apply_combined_v4_2
 from app.services.field_extractor import extract_certificate_fields
 from app.services.form_mapper import map_fields_to_form
+from app.services.jev_questions import JEV_QUESTIONS_COMPACT_V2
 from app.services.khp_master_staging import lookup_kegiatan_2, resolve_khp_master_fields
 from app.services.tingkat_router import route_tingkat_trace
 
@@ -476,14 +477,7 @@ QUESTIONS_STRICT_V8_AUCC_COMPACT = {
         "criteria": AUCC_ROLE_CRITERIA_COMPACT,
     },
 }
-QUESTIONS_STRICT_V8_AUCC_COMPACT_V2 = {
-    **QUESTIONS_STRICT_V8_AUCC_COMPACT,
-    "jenis_penyelenggara": {
-        "type": "choice",
-        "instructions": JENIS_V7_INSTRUCTIONS,
-        "criteria": JENIS_V7_CRITERIA,
-    },
-}
+QUESTIONS_STRICT_V8_AUCC_COMPACT_V2 = JEV_QUESTIONS_COMPACT_V2
 VARIANTS = {
     "control": QUESTIONS,
     "strict_hierarchy": QUESTIONS_STRICT,

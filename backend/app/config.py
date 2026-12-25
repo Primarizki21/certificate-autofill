@@ -101,6 +101,15 @@ class Settings:
     google_api_key: str | None = os.getenv("GOOGLE_API_KEY")
     google_gemini_model: str = os.getenv("GOOGLE_GEMINI_MODEL", "gemini-3.1-flash-lite")
     gemini_timeout_seconds: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "30.0"))
+    opencode_go_api_key: str | None = os.getenv("OPENCODE_GO_API_KEY")
+    opencode_go_base_url: str = os.getenv(
+        "OPENCODE_GO_BASE_URL",
+        "https://opencode.ai/inference/go/systemone/v1/systemone",
+    )
+    opencode_go_model: str = os.getenv("OPENCODE_GO_MODEL", "jev-1.16")
+    jev_classifier_mode: str = os.getenv("JEV_CLASSIFIER_MODE", "off").lower()
+    jev_timeout_seconds: float = float(os.getenv("JEV_TIMEOUT_SECONDS", "8.0"))
+    jev_max_retries: int = int(os.getenv("JEV_MAX_RETRIES", "1"))
     admin_username: str = os.getenv("ADMIN_USERNAME", "admin")
     admin_password: str = os.getenv("ADMIN_PASSWORD", "")
     # API Key Authentication (prefix sk-, optional for internal mode)
