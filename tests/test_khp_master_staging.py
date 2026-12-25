@@ -30,7 +30,8 @@ def _field(value: str | None) -> ExtractedValue:
 
 def test_normalized_catalog_keeps_reference_ids_and_labels() -> None:
     activities = KHP_MASTER_OPTIONS["jenis_kegiatan"]
-    assert len(activities) == 51
+    assert len(activities) == 49
+    assert len({str(option["label"]).casefold() for option in activities}) == len(activities)
     assert {int(option["id"]) for option in activities} == {
         41,
         42,
@@ -41,7 +42,6 @@ def test_normalized_catalog_keeps_reference_ids_and_labels() -> None:
         71,
         72,
         73,
-        74,
         83,
         84,
         85,
@@ -60,10 +60,9 @@ def test_normalized_catalog_keeps_reference_ids_and_labels() -> None:
         102,
         103,
         104,
-        105,
-        106,
-        107,
-        108,
+       105,
+       106,
+       108,
         109,
         110,
         111,
@@ -527,7 +526,7 @@ def test_pengurus_tim_lomba_does_not_become_pengurus_organisasi() -> None:
     assert activity_match.id != 67
     assert activity_match.id == 83
 
-def test_action_competition_winner_resolves_to_id74() -> None:
+def test_action_competition_winner_resolves_to_id136() -> None:
     from app.services.khp_master_staging import _resolve_activity
 
     raw_text = "ATAS PRESTASINYA SEBAGAI JUARA 1 pada Academic Competition of Data Science 2024 Tingkat Nasional"
@@ -537,7 +536,7 @@ def test_action_competition_winner_resolves_to_id74() -> None:
         "penyelenggara_kegiatan": "Himpunan Mahasiswa Program Studi Sains Data FMIPA Unesa",
     }
     activity_match = _resolve_activity(raw_text, fields)
-    assert activity_match.id == 74
+    assert activity_match.id == 136
     assert "Lomba" in activity_match.label
 
 
@@ -618,7 +617,7 @@ def test_social_campaign_resolves_to_bakti_sosial() -> None:
     assert activity_match.label == "Mengikuti Pelaksanaan Bakti Sosial"
 
 
-def test_gemastik_competition_and_winner_resolves_to_id74() -> None:
+def test_gemastik_competition_and_winner_resolves_to_id136() -> None:
     from app.services.khp_master_staging import _resolve_activity, _resolve_role
 
     raw_text = (
@@ -636,7 +635,7 @@ def test_gemastik_competition_and_winner_resolves_to_id74() -> None:
     assert role_match.label == "Juara III"
 
     act_match = _resolve_activity(raw_text, fields, role_match)
-    assert act_match.id == 74
+    assert act_match.id == 136
     assert "Lomba" in act_match.label
 
 
@@ -653,7 +652,7 @@ def test_bare_juara_with_ordinal_winner_in_text_resolves_rank() -> None:
     assert role_match.label == "Juara III"
 
     act_match = _resolve_activity(raw_text, fields, role_match)
-    assert act_match.id == 74
+    assert act_match.id == 136
 
 
 def test_kementerian_text_does_not_falsely_match_menteri_role() -> None:
@@ -684,7 +683,7 @@ def test_competition_division_with_ormawa_context_does_not_become_pengurus_organ
     assert role_match.label == "Juara I"
 
     act_match = _resolve_activity(raw_text, fields, role_match)
-    assert act_match.id == 74
+    assert act_match.id == 136
     assert act_match.id != 67
 
 
@@ -773,7 +772,7 @@ def test_first_place_winner_resolves_to_juara_1_id7() -> None:
     assert role_match.label == "Juara I"
 
     act_match = _resolve_activity(raw_text, fields, role_match)
-    assert act_match.id == 74
+    assert act_match.id == 136
 
 
 def test_vice_president_and_membership_resolves_to_pengurus_organisasi_id67() -> None:
