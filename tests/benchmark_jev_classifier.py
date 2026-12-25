@@ -1,8 +1,9 @@
-"""Benchmark klasifikasi Jev 1.16 (System One) untuk tingkat & jenis penyelenggara.
+"""Benchmark klasifikasi Jev 1.16 (System One) untuk tingkat, jenis penyelenggara,
+dan field taksonomi AUCC.
 
-Jev adalah model keputusan (bukan chat/generative), jadi benchmark ini hanya
-mengukur dua field enum yang ada di Ground_Truth_Unified_AUCC.csv (N=104).
-Tidak ada perubahan kode produksi; output disimpan di folder eksperimen immutable.
+Jev adalah model keputusan (bukan chat/generative). Benchmark ini mengukur field
+enum pada Ground_Truth_Unified_AUCC.csv (N=104). Tidak ada perubahan kode produksi;
+output disimpan di folder eksperimen immutable.
 """
 
 from __future__ import annotations
@@ -34,9 +35,17 @@ for p in (str(REPO_ROOT), str(BACKEND_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from app.master_data import (
+    KHP_ACTIVITY_MASTER,
+    KHP_LEVEL_MASTER,
+    KHP_MASTER_OPTIONS,
+    KHP_ROLE_MASTER,
+)
+from app.services.aucc_catalog import get_default_aucc_catalog
 from app.services.combined_extractor import apply_combined_v4_2
 from app.services.field_extractor import extract_certificate_fields
 from app.services.form_mapper import map_fields_to_form
+from app.services.khp_master_staging import lookup_kegiatan_2, resolve_khp_master_fields
 from app.services.tingkat_router import route_tingkat_trace
 
 EXP_ID = "EXP-JEV-CLASSIFIER-001"
@@ -63,6 +72,36 @@ JENIS_LABELS = (
     "BUMN",
     "Lembaga/Yayasan lain",
 )
+AUCC_ACTIVITY_LABELS = tuple(label for _, label, _ in KHP_ACTIVITY_MASTER)
+AUCC_ROLE_LABELS = tuple(label for _, label in KHP_ROLE_MASTER)
+AUCC_GROUP_LABEL_BY_ID = {
+    int(option["id"]): str(option["label"])
+    for option in KHP_MASTER_OPTIONS["kelompok_kegiatan"]
+}
+AUCC_GROUP_BY_ACTIVITY = {
+    label: AUCC_GROUP_LABEL_BY_ID.get(int(group_id))
+    for _, label, group_id in KHP_ACTIVITY_MASTER
+}
+AUCC_ACTIVITY_ID_BY_LABEL = {
+    label: int(activity_id) for activity_id, label, _ in KHP_ACTIVITY_MASTER
+}
+AUCC_ROLE_ID_BY_LABEL = {
+    label: int(role_id) for role_id, label in KHP_ROLE_MASTER
+}
+AUCC_LEVEL_ID_BY_LABEL = {
+    label: int(level_id) for level_id, label in KHP_LEVEL_MASTER
+}
+ANSWER_LABELS = {
+    "tingkat": TINGKAT_LABELS,
+    "jenis_penyelenggara": JENIS_LABELS,
+    "jenis_kegiatan": AUCC_ACTIVITY_LABELS,
+    "prestasi_partisipasi_jabatan": AUCC_ROLE_LABELS,
+}
+AUCC_ACTIVITY_CRITERIA = {
+    label: f"{label} (kelompok: {AUCC_GROUP_BY_ACTIVITY[label]})"
+    for label in AUCC_ACTIVITY_LABELS
+}
+AUCC_ROLE_CRITERIA = {label: label for label in AUCC_ROLE_LABELS}
 
 TINGKAT_CRITERIA = {
     "Internasional": "Konferensi/symposium/event berskala global atau lintas negara.",
@@ -394,6 +433,33 @@ QUESTIONS_STRICT_V7B = {
         "criteria": JENIS_V7_CRITERIA,
     },
 }
+AUCC_ACTIVITY_INSTRUCTIONS = (
+    "Pilih tepat satu jenis kegiatan KHP (taksonomi AUCC) yang paling sesuai dengan bukti pada state. "
+    "Gunakan isi kegiatan dan peran penerima; jangan memilih hanya berdasarkan nama penyelenggara. "
+    "Prioritas: panitia/committee tanpa juara -> Panitia Dalam Suatu Kegiatan Kemahasiswaan; "
+    "lomba/kompetisi dengan juara/finalis -> Memperoleh prestasi dalam Lomba Karya Tulis Ilmiah/Lingkungan Hidup/Kreativitas/Inovatif/Pemikiran Kritis/Populer/Interpreneurship/Business Plan; "
+    "lomba/kompetisi sebagai peserta -> Mengikuti Kegiatan Lomba Ilmiah; "
+    "seminar/lokakarya/workshop/pameran -> Mengikuti kegiatan/forum ilmiah (seminar, lokakarya, workshop, pameran); "
+    "PKKMB -> PKKMB; KKN/BBM -> KKN-BBM; pengurus/anggota organisasi -> Pengurus Organisasi/Anggota Aktif Organisasi."
+)
+AUCC_ROLE_INSTRUCTIONS = (
+    "Pilih tepat satu peran atau capaian penerima yang paling sesuai dengan bukti pada state. "
+    "Gunakan Juara I/Juara II/Juara III untuk peringkat lomba, Panitia untuk kepanitiaan, Peserta untuk partisipasi umum, "
+    "dan label jabatan lain sesuai bukti tertulis."
+)
+QUESTIONS_STRICT_V8_AUCC = {
+    **QUESTIONS_STRICT_V6,
+    "jenis_kegiatan": {
+        "type": "choice",
+        "instructions": AUCC_ACTIVITY_INSTRUCTIONS,
+        "criteria": AUCC_ACTIVITY_CRITERIA,
+    },
+    "prestasi_partisipasi_jabatan": {
+        "type": "choice",
+        "instructions": AUCC_ROLE_INSTRUCTIONS,
+        "criteria": AUCC_ROLE_CRITERIA,
+    },
+}
 VARIANTS = {
     "control": QUESTIONS,
     "strict_hierarchy": QUESTIONS_STRICT,
@@ -405,6 +471,7 @@ VARIANTS = {
     "strict_v6": QUESTIONS_STRICT_V6,
     "strict_v7": QUESTIONS_STRICT_V7,
     "strict_v7b": QUESTIONS_STRICT_V7B,
+    "strict_v8_aucc": QUESTIONS_STRICT_V8_AUCC,
 }
 
 ORGANIZER_ABLATION_RE = re.compile(
@@ -560,13 +627,13 @@ def call_jev(
 
 
 def parse_answers(body: dict[str, Any] | None) -> tuple[dict[str, str | None], dict[str, Any]]:
-    preds: dict[str, str | None] = {"tingkat": None, "jenis_penyelenggara": None}
+    preds: dict[str, str | None] = {key: None for key in ANSWER_LABELS}
     meta: dict[str, Any] = {}
     if not isinstance(body, dict):
         return preds, meta
     answers = body.get("answers")
     if isinstance(answers, dict):
-        for key, labels in (("tingkat", TINGKAT_LABELS), ("jenis_penyelenggara", JENIS_LABELS)):
+        for key, labels in ANSWER_LABELS.items():
             item = answers.get(key)
             if isinstance(item, dict):
                 choice = item.get("choice")
@@ -636,12 +703,14 @@ def per_class_counts(y_true: list[str], y_pred: list[str | None]) -> dict[str, d
 
 def review_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for field in ("tingkat", "jenis_penyelenggara"):
+    for field in ("tingkat", "jenis_penyelenggara", "jenis_kegiatan", "prestasi_partisipasi_jabatan"):
         rows = [
             (float(r[f"conf_{field}"]), bool(r[f"ok_{field}"]))
             for r in records
             if r.get(f"conf_{field}") is not None
         ]
+        if not rows:
+            continue
         wrong = sum(1 for _, ok in rows if not ok)
         thresholds: dict[str, Any] = {}
         for threshold in (0.5, 0.6, 0.7, 0.8, 0.9):
@@ -656,19 +725,52 @@ def review_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def baseline_predictions(raw_text: str) -> dict[str, str | None]:
+def baseline_predictions(raw_text: str) -> dict[str, Any]:
     fields = extract_certificate_fields(raw_text)
     combined = apply_combined_v4_2(fields, raw_text)
     mapped = map_fields_to_form(combined, tahun_akademik="2024/2025", bukti_fisik="Sertifikat")
     org_field = mapped.get("penyelenggara_kegiatan")
     organizer = getattr(org_field, "value", None) or ""
     route_val, route_rule = route_tingkat_trace(raw_text, organizer)
+    staging_fields = dict(combined)
+    staging_fields.update(mapped)
+    resolution = resolve_khp_master_fields(raw_text, staging_fields)
+    def label(field: str) -> str | None:
+        match = resolution.fields.get(field)
+        return match.label if match is not None else None
     return {
         "offline_tingkat": getattr(mapped.get("tingkat"), "value", None),
         "offline_jenis_penyelenggara": getattr(mapped.get("jenis_penyelenggara"), "value", None),
+        "offline_jenis_kegiatan": label("jenis_kegiatan"),
+        "offline_prestasi_partisipasi_jabatan": label("prestasi_partisipasi_jabatan"),
+        "offline_kelompok_kegiatan": label("kelompok_kegiatan"),
+        "offline_id_kegiatan_2": resolution.id_kegiatan_2,
+        "offline_lookup_status": resolution.lookup_status,
+        "offline_master_status": resolution.status,
         "router_tingkat": route_val,
         "router_rule": route_rule,
     }
+
+
+def lookup_jev_kegiatan_2(
+    pred_tingkat: str | None,
+    pred_jenis_kegiatan: str | None,
+    pred_prestasi: str | None,
+    catalog: Any,
+) -> tuple[int | None, str]:
+    if catalog is None:
+        return None, "not_loaded"
+    activity_id = AUCC_ACTIVITY_ID_BY_LABEL.get(pred_jenis_kegiatan or "")
+    level_id = AUCC_LEVEL_ID_BY_LABEL.get(pred_tingkat or "")
+    role_id = AUCC_ROLE_ID_BY_LABEL.get(pred_prestasi or "")
+    if activity_id is None or level_id is None or role_id is None:
+        return None, "missing_prediction"
+    return lookup_kegiatan_2(
+        catalog.kegiatan2_rows,
+        id_kegiatan_1=activity_id,
+        id_tingkat=level_id,
+        id_jabatan_prestasi=role_id,
+    )
 
 
 def load_gemini_reference(path: Path) -> dict[str, Any]:
@@ -697,6 +799,10 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
     fieldnames = [
         "stem", "gt_tingkat", "pred_tingkat", "ok_tingkat", "conf_tingkat",
         "gt_jenis_penyelenggara", "pred_jenis_penyelenggara", "ok_jenis_penyelenggara", "conf_jenis_penyelenggara",
+        "gt_jenis_kegiatan", "pred_jenis_kegiatan", "ok_jenis_kegiatan", "conf_jenis_kegiatan", "offline_jenis_kegiatan",
+        "gt_prestasi_partisipasi_jabatan", "pred_prestasi_partisipasi_jabatan", "ok_prestasi_partisipasi_jabatan", "conf_prestasi_partisipasi_jabatan", "offline_prestasi_partisipasi_jabatan",
+        "gt_kelompok_kegiatan", "pred_kelompok_kegiatan", "ok_kelompok_kegiatan", "offline_kelompok_kegiatan",
+        "jev_id_kegiatan_2", "jev_lookup_status", "offline_id_kegiatan_2", "offline_lookup_status", "offline_master_status",
         "offline_tingkat", "offline_jenis_penyelenggara", "router_tingkat", "router_rule",
         "latency_s", "input_tokens", "output_tokens", "list_cost_usd", "allowance_usd", "error",
         "raw_len", "state_mode", "ood_transform", "state_sha256",
@@ -763,9 +869,26 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         f"- Jev jenis_penyelenggara exact: **{metrics['jev']['jenis_penyelenggara']['exact_pct']:.2f}%** ({metrics['jev']['jenis_penyelenggara']['exact_count']}/{len(records)}) | macro-F1 {metrics['jev']['jenis_penyelenggara']['macro_f1']:.4f}",
         f"- Latensi mean/p95: {metrics['jev']['latency']['mean_s']:.3f}s / {metrics['jev']['latency']['p95_s']:.3f}s | error rate {metrics['jev']['error_rate_pct']:.2f}%",
         f"- Token rata-rata: {metrics['jev']['tokens']['avg_input']:.1f} input / {metrics['jev']['tokens']['avg_output']:.1f} output; list cost total ${metrics['jev']['tokens']['total_list_cost_usd']:.6f} (~Rp{metrics['jev']['tokens']['total_list_cost_idr']:.2f})",
+        *(
+            [
+                f"- Jev jenis_kegiatan exact: **{metrics['jev']['jenis_kegiatan']['exact_pct']:.2f}%** ({metrics['jev']['jenis_kegiatan']['exact_count']}/{len(records)}) | macro-F1 {metrics['jev']['jenis_kegiatan']['macro_f1']:.4f}",
+                f"- Jev prestasi exact: **{metrics['jev']['prestasi_partisipasi_jabatan']['exact_pct']:.2f}%** ({metrics['jev']['prestasi_partisipasi_jabatan']['exact_count']}/{len(records)}) | macro-F1 {metrics['jev']['prestasi_partisipasi_jabatan']['macro_f1']:.4f}",
+                f"- Jev kelompok_kegiatan turunan exact: **{metrics['jev']['kelompok_kegiatan']['exact_pct']:.2f}%** ({metrics['jev']['kelompok_kegiatan']['exact_count']}/{len(records)})",
+                f"- Jev kegiatan_2 matched: {metrics['jev']['kegiatan_2']['matched_count']}/{len(records)} ({metrics['jev']['kegiatan_2']['matched_pct']:.2f}%) vs baseline {metrics['jev']['kegiatan_2']['baseline_matched_count']}/{len(records)}",
+            ]
+            if "jenis_kegiatan" in questions
+            else []
+        ),
         "",
         "## Baseline deterministik (104 dokumen yang sama)",
         f"- Offline Combined v4.2 tingkat: {metrics['baseline_offline']['tingkat']['exact_pct']:.2f}% | jenis: {metrics['baseline_offline']['jenis_penyelenggara']['exact_pct']:.2f}%",
+        *(
+            [
+                f"- Resolver deterministik jenis_kegiatan: {metrics['baseline_offline']['jenis_kegiatan']['exact_pct']:.2f}% | prestasi: {metrics['baseline_offline']['prestasi_partisipasi_jabatan']['exact_pct']:.2f}% | kelompok: {metrics['baseline_offline']['kelompok_kegiatan']['exact_pct']:.2f}%",
+            ]
+            if "jenis_kegiatan" in questions
+            else []
+        ),
         f"- Router tingkat: {metrics['baseline_router']['tingkat']['exact_pct']:.2f}% (None dihitung salah), unrouted={metrics['baseline_router']['unrouted_count']}",
         "",
         "## Referensi Gemini 3.1 Flash-Lite (8-field prompt, EXP-ALL6F-PROMPT-007)",
@@ -777,6 +900,17 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
         f"- `tingkat >= Gemini - 1pt`: {'PASS' if gate['tingkat_ok'] else 'FAIL'}",
         f"- `jenis_penyelenggara >= Gemini - 1pt`: {'PASS' if gate['jenis_penyelenggara_ok'] else 'FAIL'}",
         f"- `biaya < Gemini`: {'PASS' if gate['cost_ok'] else 'FAIL'} (Jev Rp{gate['cost_per_doc_idr']:.4f}/dok vs Gemini Rp{gate['gemini_cost_idr_per_doc']})",
+        *(
+            [
+                f"- `jenis_kegiatan >= baseline`: {'PASS' if gate.get('jenis_kegiatan_ok') else 'FAIL'}",
+                f"- `prestasi >= baseline`: {'PASS' if gate.get('prestasi_ok') else 'FAIL'}",
+                f"- `kegiatan_2 matched >= baseline`: {'PASS' if gate.get('kegiatan_2_ok') else 'FAIL'}",
+                f"- `biaya <= Rp2/dok`: {'PASS' if gate.get('cost_cap_ok') else 'FAIL'}",
+                f"- `p95 <= 1,3 detik`: {'PASS' if gate.get('p95_ok') else 'FAIL'}",
+            ]
+            if "jenis_kegiatan" in questions
+            else []
+        ),
         f"- Verdict keseluruhan: **{gate['verdict']}**",
         "",
         "## Keterbatasan",
@@ -804,7 +938,7 @@ def write_artifacts(out_dir: Path, records: list[dict[str, Any]], metrics: dict[
     with open(out_dir / "variant_comparisons.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["variant", "tingkat_exact_pct", "jenis_penyelenggara_exact_pct", "macro_f1_avg", "mean_latency_s", "cost_idr_per_doc", "note"])
-        w.writerow(["jev-1.16", f"{metrics['jev']['tingkat']['exact_pct']:.2f}", f"{metrics['jev']['jenis_penyelenggara']['exact_pct']:.2f}", f"{(metrics['jev']['tingkat']['macro_f1'] + metrics['jev']['jenis_penyelenggara']['macro_f1'])/2:.4f}", f"{metrics['jev']['latency']['mean_s']:.3f}", f"{metrics['jev']['tokens']['total_list_cost_idr'] / max(len(records), 1):.4f}", "decision model; 2 choice questions"])
+        w.writerow(["jev-1.16", f"{metrics['jev']['tingkat']['exact_pct']:.2f}", f"{metrics['jev']['jenis_penyelenggara']['exact_pct']:.2f}", f"{(metrics['jev']['tingkat']['macro_f1'] + metrics['jev']['jenis_penyelenggara']['macro_f1'])/2:.4f}", f"{metrics['jev']['latency']['mean_s']:.3f}", f"{metrics['jev']['tokens']['total_list_cost_idr'] / max(len(records), 1):.4f}", f"decision model; {len(questions)} choice questions"])
         w.writerow(["offline_combined_v4_2", f"{metrics['baseline_offline']['tingkat']['exact_pct']:.2f}", f"{metrics['baseline_offline']['jenis_penyelenggara']['exact_pct']:.2f}", "", "", "0", "deterministic baseline"])
         if gem:
             w.writerow(["gemini-3.1-flash-lite", f"{gem.get('tingkat_exact_pct')}", f"{gem.get('jenis_penyelenggara_exact_pct')}", "", f"{gem.get('mean_latency_s')}", f"{gem.get('cost_idr_per_doc')}", "reference EXP-ALL6F-PROMPT-007; full 8-field extraction"])
@@ -814,6 +948,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     if variant not in VARIANTS:
         raise ValueError(f"Varian tidak dikenal: {variant}")
     questions = VARIANTS[variant]
+    is_aucc_variant = "jenis_kegiatan" in questions
     load_env()
     api_key = os.getenv("OPENCODE_GO_API_KEY", "").strip()
     if not api_key:
@@ -821,6 +956,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     url = os.getenv("OPENCODE_GO_BASE_URL", DEFAULT_URL).strip() or DEFAULT_URL
     model = os.getenv("OPENCODE_GO_MODEL", "jev-1.16").strip() or "jev-1.16"
     session_id = str(uuid.uuid4())
+    aucc_catalog = get_default_aucc_catalog()
     with open(gt_path, encoding="utf-8") as f:
         gt_rows = list(csv.DictReader(f))
     if limit and limit > 0:
@@ -878,10 +1014,24 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
         output_tokens.append(int(usage.get("output_tokens", 0)))
         list_costs.append(float(usage.get("list_cost_usd", 0.0)))
         allowance_costs.append(float(usage.get("allowance_usd", 0.0)))
-        if preds["tingkat"] is not None and preds["jenis_penyelenggara"] is not None:
+        required_keys = ["tingkat", "jenis_penyelenggara"]
+        if is_aucc_variant:
+            required_keys.extend(["jenis_kegiatan", "prestasi_partisipasi_jabatan"])
+        if all(preds.get(key) is not None for key in required_keys):
             valid_decisions += 1
         gt_t = row.get("Tingkat", "").strip()
         gt_j = row.get("Jenis Penyelenggara", "").strip()
+        gt_jk = row.get("Jenis Kegiatan", "").strip()
+        gt_ppj = row.get("Prestasi / Partisipasi / Jabatan", "").strip()
+        gt_kel = row.get("Kelompok Kegiatan", "").strip()
+        pred_jk = preds.get("jenis_kegiatan")
+        pred_ppj = preds.get("prestasi_partisipasi_jabatan")
+        pred_kel = AUCC_GROUP_BY_ACTIVITY.get(pred_jk) if pred_jk else None
+        jev_k2, jev_lookup_status = (
+            lookup_jev_kegiatan_2(preds["tingkat"], pred_jk, pred_ppj, aucc_catalog)
+            if is_aucc_variant
+            else (None, "not_applicable")
+        )
         records.append({
             "stem": stem,
             "gt_tingkat": gt_t,
@@ -892,6 +1042,25 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
             "pred_jenis_penyelenggara": preds["jenis_penyelenggara"],
             "ok_jenis_penyelenggara": preds["jenis_penyelenggara"] == gt_j,
             "conf_jenis_penyelenggara": (meta.get("jenis_penyelenggara") or {}).get("confidence"),
+            "gt_jenis_kegiatan": gt_jk,
+            "pred_jenis_kegiatan": pred_jk,
+            "ok_jenis_kegiatan": pred_jk == gt_jk,
+            "conf_jenis_kegiatan": (meta.get("jenis_kegiatan") or {}).get("confidence"),
+            "offline_jenis_kegiatan": base["offline_jenis_kegiatan"],
+            "gt_prestasi_partisipasi_jabatan": gt_ppj,
+            "pred_prestasi_partisipasi_jabatan": pred_ppj,
+            "ok_prestasi_partisipasi_jabatan": pred_ppj == gt_ppj,
+            "conf_prestasi_partisipasi_jabatan": (meta.get("prestasi_partisipasi_jabatan") or {}).get("confidence"),
+            "offline_prestasi_partisipasi_jabatan": base["offline_prestasi_partisipasi_jabatan"],
+            "gt_kelompok_kegiatan": gt_kel,
+            "pred_kelompok_kegiatan": pred_kel,
+            "ok_kelompok_kegiatan": pred_kel == gt_kel,
+            "offline_kelompok_kegiatan": base["offline_kelompok_kegiatan"],
+            "jev_id_kegiatan_2": jev_k2,
+            "jev_lookup_status": jev_lookup_status,
+            "offline_id_kegiatan_2": base["offline_id_kegiatan_2"],
+            "offline_lookup_status": base["offline_lookup_status"],
+            "offline_master_status": base["offline_master_status"],
             "offline_tingkat": base["offline_tingkat"],
             "offline_jenis_penyelenggara": base["offline_jenis_penyelenggara"],
             "router_tingkat": base["router_tingkat"],
@@ -906,6 +1075,8 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
             "attempts": resp["attempts"],
             "tingkat_meta": meta.get("tingkat"),
             "jenis_penyelenggara_meta": meta.get("jenis_penyelenggara"),
+            "jenis_kegiatan_meta": meta.get("jenis_kegiatan"),
+            "prestasi_partisipasi_jabatan_meta": meta.get("prestasi_partisipasi_jabatan"),
             "raw_text_sha256": __import__("hashlib").sha256(raw_text.encode("utf-8")).hexdigest()[:16],
             "raw_len": len(raw_text),
             "state_mode": state_mode,
@@ -921,8 +1092,28 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     ap_j = [r.get("pred_jenis_penyelenggara") for r in records]
     exact_t = sum(1 for t, p in zip(gt_t_list, ap_t) if t == p)
     exact_j = sum(1 for t, p in zip(gt_j_list, ap_j) if t == p)
+    gt_jk_list = [r.get("gt_jenis_kegiatan", "") for r in records]
+    ap_jk = [r.get("pred_jenis_kegiatan") for r in records]
+    gt_ppj_list = [r.get("gt_prestasi_partisipasi_jabatan", "") for r in records]
+    ap_ppj = [r.get("pred_prestasi_partisipasi_jabatan") for r in records]
+    gt_kel_list = [r.get("gt_kelompok_kegiatan", "") for r in records]
+    ap_kel = [r.get("pred_kelompok_kegiatan") for r in records]
+    exact_jk = sum(1 for t, p in zip(gt_jk_list, ap_jk) if t == p)
+    exact_ppj = sum(1 for t, p in zip(gt_ppj_list, ap_ppj) if t == p)
+    exact_kel = sum(1 for t, p in zip(gt_kel_list, ap_kel) if t == p)
     off_t = sum(1 for t, p in zip(gt_t_list, [r.get("offline_tingkat") for r in records]) if t == p)
     off_j = sum(1 for t, p in zip(gt_j_list, [r.get("offline_jenis_penyelenggara") for r in records]) if t == p)
+    off_jk = sum(1 for t, p in zip(gt_jk_list, [r.get("offline_jenis_kegiatan") for r in records]) if t == p)
+    off_ppj = sum(1 for t, p in zip(gt_ppj_list, [r.get("offline_prestasi_partisipasi_jabatan") for r in records]) if t == p)
+    off_kel = sum(1 for t, p in zip(gt_kel_list, [r.get("offline_kelompok_kegiatan") for r in records]) if t == p)
+    jev_k2_matched = sum(1 for r in records if r.get("jev_lookup_status") == "matched")
+    off_k2_matched = sum(1 for r in records if r.get("offline_lookup_status") == "matched")
+    same_k2 = sum(
+        1
+        for r in records
+        if r.get("jev_id_kegiatan_2") is not None
+        and r.get("jev_id_kegiatan_2") == r.get("offline_id_kegiatan_2")
+    )
     router_t = sum(1 for t, p in zip(gt_t_list, [r.get("router_tingkat") for r in records]) if t == p)
     unrouted = sum(1 for r in records if r.get("router_tingkat") is None)
     gem = load_gemini_reference(DEFAULT_BASELINE_METRICS)
@@ -930,6 +1121,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
     gt_j_ref = gem.get("jenis_penyelenggara_exact_pct")
     cost_per_doc_idr = (sum(list_costs) * 17758.0) / max(n, 1)
     gem_cost_idr = float(gem.get("cost_idr_per_doc") or 0.0)
+    latency_p95 = pc95(latencies)
     gate = {
         "gate_definition": "decision_valid >= 99%; tingkat & jenis exact >= Gemini reference - 1.0pt (bila reference tersedia); biaya Jev < Gemini",
         "decision_valid_pct": 100.0 * valid_decisions / max(n, 1),
@@ -940,7 +1132,27 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
         "gemini_cost_idr_per_doc": gem_cost_idr,
         "cost_ok": bool(gem_cost_idr and cost_per_doc_idr < gem_cost_idr),
     }
-    gate["verdict"] = "PASS" if all([gate["decision_valid_ok"], gate["tingkat_ok"], gate["jenis_penyelenggara_ok"], gate["cost_ok"]]) else "FAIL"
+    if is_aucc_variant:
+        gate.update({
+            "jenis_kegiatan_ok": exact_jk >= off_jk,
+            "prestasi_ok": exact_ppj >= off_ppj,
+            "kegiatan_2_ok": jev_k2_matched >= off_k2_matched,
+            "cost_cap_ok": cost_per_doc_idr <= 2.0,
+            "p95_ok": latency_p95 <= 1.3,
+        })
+        gate["verdict"] = "PASS" if all([
+            gate["decision_valid_ok"],
+            gate["tingkat_ok"],
+            gate["jenis_penyelenggara_ok"],
+            gate["cost_ok"],
+            gate["jenis_kegiatan_ok"],
+            gate["prestasi_ok"],
+            gate["kegiatan_2_ok"],
+            gate["cost_cap_ok"],
+            gate["p95_ok"],
+        ]) else "FAIL"
+    else:
+        gate["verdict"] = "PASS" if all([gate["decision_valid_ok"], gate["tingkat_ok"], gate["jenis_penyelenggara_ok"], gate["cost_ok"]]) else "FAIL"
     metrics = {
         "experiment_id": exp_id,
         "variant": variant,
@@ -951,6 +1163,17 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
         "jev": {
             "tingkat": {"exact_count": exact_t, "exact_pct": 100.0 * exact_t / max(n, 1), "macro_f1": macro_f1(gt_t_list, ap_t, TINGKAT_LABELS), "per_class": per_class_counts(gt_t_list, ap_t)},
             "jenis_penyelenggara": {"exact_count": exact_j, "exact_pct": 100.0 * exact_j / max(n, 1), "macro_f1": macro_f1(gt_j_list, ap_j, JENIS_LABELS), "per_class": per_class_counts(gt_j_list, ap_j)},
+            "jenis_kegiatan": {"exact_count": exact_jk, "exact_pct": 100.0 * exact_jk / max(n, 1), "macro_f1": macro_f1(gt_jk_list, ap_jk, AUCC_ACTIVITY_LABELS), "per_class": per_class_counts(gt_jk_list, ap_jk)},
+            "prestasi_partisipasi_jabatan": {"exact_count": exact_ppj, "exact_pct": 100.0 * exact_ppj / max(n, 1), "macro_f1": macro_f1(gt_ppj_list, ap_ppj, AUCC_ROLE_LABELS), "per_class": per_class_counts(gt_ppj_list, ap_ppj)},
+            "kelompok_kegiatan": {"exact_count": exact_kel, "exact_pct": 100.0 * exact_kel / max(n, 1)},
+            "kegiatan_2": {
+                "matched_count": jev_k2_matched,
+                "matched_pct": 100.0 * jev_k2_matched / max(n, 1),
+                "baseline_matched_count": off_k2_matched,
+                "baseline_matched_pct": 100.0 * off_k2_matched / max(n, 1),
+                "same_id_count": same_k2,
+                "same_id_pct": 100.0 * same_k2 / max(n, 1),
+            },
             "latency": {
                 "mean_s": statistics.fmean(latencies) if latencies else 0.0,
                 "median_s": statistics.median(latencies) if latencies else 0.0,
@@ -971,11 +1194,17 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
             "confidence": {
                 "mean_tingkat": statistics.fmean([r.get("conf_tingkat") or 0.0 for r in records if r.get("conf_tingkat") is not None]) if records else 0.0,
                 "mean_jenis_penyelenggara": statistics.fmean([r.get("conf_jenis_penyelenggara") or 0.0 for r in records if r.get("conf_jenis_penyelenggara") is not None]) if records else 0.0,
+                "mean_jenis_kegiatan": statistics.fmean([r.get("conf_jenis_kegiatan") or 0.0 for r in records if r.get("conf_jenis_kegiatan") is not None]) if records else 0.0,
+                "mean_prestasi_partisipasi_jabatan": statistics.fmean([r.get("conf_prestasi_partisipasi_jabatan") or 0.0 for r in records if r.get("conf_prestasi_partisipasi_jabatan") is not None]) if records else 0.0,
             },
         },
         "baseline_offline": {
             "tingkat": {"exact_count": off_t, "exact_pct": 100.0 * off_t / max(n, 1)},
             "jenis_penyelenggara": {"exact_count": off_j, "exact_pct": 100.0 * off_j / max(n, 1)},
+            "jenis_kegiatan": {"exact_count": off_jk, "exact_pct": 100.0 * off_jk / max(n, 1)},
+            "prestasi_partisipasi_jabatan": {"exact_count": off_ppj, "exact_pct": 100.0 * off_ppj / max(n, 1)},
+            "kelompok_kegiatan": {"exact_count": off_kel, "exact_pct": 100.0 * off_kel / max(n, 1)},
+            "kegiatan_2": {"matched_count": off_k2_matched, "matched_pct": 100.0 * off_k2_matched / max(n, 1)},
         },
         "baseline_router": {
             "tingkat": {"exact_count": router_t, "exact_pct": 100.0 * router_t / max(n, 1)},
@@ -990,7 +1219,7 @@ def run_benchmark(out_dir: Path, gt_path: Path, raw_dir: Path, limit: int | None
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark classifier Jev 1.16 (tingkat + jenis_penyelenggara)")
+    parser = argparse.ArgumentParser(description="Benchmark classifier Jev 1.16 (tingkat, jenis penyelenggara, AUCC)")
     parser.add_argument("--gt-csv", type=Path, default=DEFAULT_GT)
     parser.add_argument("--raw-texts-dir", type=Path, default=DEFAULT_RAW_DIR)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
