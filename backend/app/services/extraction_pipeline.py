@@ -5,6 +5,7 @@ from typing import Any
 from app.config import settings
 from app.services.field_extractor import ExtractedValue, extract_certificate_fields
 from app.services.form_mapper import map_fields_to_form
+from app.services.jev_circuit import JEV_CIRCUIT
 from app.services.ocr_fallback import extract_text_with_ocr
 from app.services.organizer_boundary import apply_organizer_boundary
 from app.services.pdf_fast_path import extract_text_with_pymupdf
@@ -30,6 +31,7 @@ class PipelineResult:
         default_factory=dict
     )
     master_resolution: dict[str, Any] | None = None
+    jev_meta: dict[str, Any] | None = None
 
 def _build_semantic_review(
     raw_text: str,
@@ -128,6 +130,79 @@ def _log_gemini_fallback(meta: dict[str, Any], offline_engine: str) -> None:
     )
 
 
+def _jev_exception_meta(exc: Exception) -> dict[str, Any]:
+    return {
+        "status": "error",
+        "jev_status": "error",
+        "fallback_reason": "jev_exception",
+        "error": type(exc).__name__,
+        "error_type": type(exc).__name__,
+    }
+
+
+def _jev_unavailable_meta(reason: str) -> dict[str, Any]:
+    return {
+        "status": "skipped",
+        "jev_status": "skipped",
+        "model": settings.opencode_go_model,
+        "fallback_reason": reason,
+        "error": None,
+        "error_type": None,
+        "latency_s": 0.0,
+        "calls_count": 0,
+        "applied_fields": [],
+    }
+
+
+def _apply_jev_fields(
+    extracted: dict[str, ExtractedValue],
+    jev_fields: dict[str, ExtractedValue] | None,
+) -> list[str]:
+    applied: list[str] = []
+    for field_name in (
+        "tingkat",
+        "jenis_penyelenggara",
+        "jenis_kegiatan",
+        "prestasi_partisipasi_jabatan",
+    ):
+        value = (jev_fields or {}).get(field_name)
+        if value is not None and value.value:
+            extracted[field_name] = value
+            applied.append(field_name)
+    return applied
+
+
+def _log_jev_shadow(
+    jev_fields: dict[str, ExtractedValue] | None,
+    jev_meta: dict[str, Any] | None,
+    mapped: dict[str, ExtractedValue],
+) -> None:
+    comparison: dict[str, Any] = {}
+    for field_name in (
+        "tingkat",
+        "jenis_penyelenggara",
+        "jenis_kegiatan",
+        "prestasi_partisipasi_jabatan",
+    ):
+        jev = (jev_fields or {}).get(field_name)
+        current = mapped.get(field_name)
+        current_value = current.value if current is not None else None
+        jev_value = jev.value if jev is not None else None
+        comparison[field_name] = {
+            "jev": jev_value,
+            "current": current_value,
+            "match": jev_value == current_value,
+            "jev_confidence": jev.confidence if jev is not None else None,
+        }
+    logger.info(
+        "Jev shadow status=%s model=%s latency_s=%.4f comparison=%s",
+        (jev_meta or {}).get("status"),
+        (jev_meta or {}).get("model"),
+        float((jev_meta or {}).get("latency_s", 0.0) or 0.0),
+        comparison,
+    )
+
+
 def run_extraction_pipeline(
     pdf_bytes: bytes,
     tahun_akademik: str,
@@ -194,17 +269,91 @@ def run_extraction_pipeline(
                 )
             extracted = extract_certificate_fields(raw_text)
 
+    jev_mode = settings.jev_classifier_mode.strip().lower()
+    if jev_mode not in {"off", "shadow", "primary"}:
+        logger.warning(
+            "Invalid JEV_CLASSIFIER_MODE=%s; falling back to off",
+            settings.jev_classifier_mode,
+        )
+        jev_mode = "off"
+    should_call_gemini = settings.enable_tesseract_gemini
+    should_call_jev = jev_mode != "off"
+    gemini_extracted = None
+    gemini_call_meta: dict[str, Any] | None = None
+    jev_fields: dict[str, ExtractedValue] | None = None
+    jev_meta: dict[str, Any] | None = None
+    gemini_prompt_variant = "8f"
+    jev_parallel_allowed = should_call_jev
+    if should_call_gemini and jev_mode == "primary":
+        jev_parallel_allowed, jev_block_reason = JEV_CIRCUIT.should_attempt(
+            key_configured=bool(settings.opencode_go_api_key),
+            cooldown_seconds=settings.jev_circuit_cooldown_seconds,
+        )
+        if not jev_parallel_allowed:
+            jev_meta = _jev_unavailable_meta(jev_block_reason or "circuit_open")
+            logger.info("Jev unavailable (%s); routing Gemini 8F", jev_block_reason)
+    if should_call_gemini and should_call_jev and jev_parallel_allowed:
+        from concurrent.futures import ThreadPoolExecutor
+        from app.services.gemini_extractor import extract_fields_with_gemini
+        from app.services.jev_classifier import classify_fields
+
+        gemini_kwargs: dict[str, Any] = {}
+        if jev_mode == "primary":
+            gemini_kwargs = {
+                "include_jenis_penyelenggara": False,
+                "include_tingkat": False,
+            }
+            gemini_prompt_variant = "6f"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            gemini_future = pool.submit(
+                extract_fields_with_gemini, raw_text, **gemini_kwargs
+            )
+            jev_future = pool.submit(classify_fields, raw_text)
+            try:
+                gemini_extracted, gemini_call_meta = gemini_future.result()
+            except Exception as exc:
+                logger.exception("Gemini extraction call failed")
+                gemini_extracted, gemini_call_meta = None, None
+            try:
+                jev_fields, jev_meta = jev_future.result()
+            except Exception as exc:
+                logger.exception("Jev classifier call failed")
+                jev_fields, jev_meta = None, _jev_exception_meta(exc)
+        if jev_mode == "primary":
+            jev_status = str((jev_meta or {}).get("status") or "error")
+            if jev_status != "skipped":
+                JEV_CIRCUIT.record_result(
+                    success=jev_status == "success",
+                    failure_threshold=settings.jev_circuit_failure_threshold,
+                    cooldown_seconds=settings.jev_circuit_cooldown_seconds,
+                )
+    elif should_call_gemini:
+        from app.services.gemini_extractor import extract_fields_with_gemini
+
+        try:
+            gemini_extracted, gemini_call_meta = extract_fields_with_gemini(raw_text)
+        except Exception:
+            logger.exception("Gemini extraction call failed")
+            gemini_extracted, gemini_call_meta = None, None
+    elif should_call_jev:
+        from app.services.jev_classifier import classify_fields
+
+        try:
+            jev_fields, jev_meta = classify_fields(raw_text)
+        except Exception as exc:
+            logger.exception("Jev classifier call failed")
+            jev_fields, jev_meta = None, _jev_exception_meta(exc)
+
     gemini_used = False
     gemini_meta = _disabled_gemini_meta()
     raw_json = gemini_meta
-    if settings.enable_tesseract_gemini:
-        from app.services.gemini_extractor import extract_fields_with_gemini
-        gemini_extracted, meta = extract_fields_with_gemini(raw_text)
+    if should_call_gemini:
         gemini_meta = _complete_gemini_meta(
-            meta,
+            gemini_call_meta,
             model=settings.google_gemini_model,
             extracted_available=gemini_extracted is not None,
         )
+        gemini_meta["prompt_variant"] = gemini_prompt_variant
         raw_json = gemini_meta
         if gemini_extracted is not None:
             review_annotations = _build_semantic_review(raw_text, gemini_extracted)
@@ -267,6 +416,15 @@ def run_extraction_pipeline(
                     "organizer_boundary",
                 )
 
+    if jev_mode == "primary" and jev_fields:
+        applied_jev_fields = _apply_jev_fields(extracted, jev_fields)
+        if applied_jev_fields:
+            parser_engine = f"{parser_engine}+jev_llm"
+            if jev_meta is not None:
+                jev_meta["applied_fields"] = applied_jev_fields
+    elif jev_mode == "shadow" and jev_meta is not None:
+        jev_meta["applied_fields"] = []
+
     mapped = map_fields_to_form(
         extracted, tahun_akademik=tahun_akademik, bukti_fisik=bukti_fisik
     )
@@ -295,6 +453,11 @@ def run_extraction_pipeline(
                 ),
             )
 
+    if jev_mode == "shadow" and jev_meta is not None:
+        _log_jev_shadow(jev_fields, jev_meta, mapped)
+    if jev_meta is not None:
+        jev_meta["mode"] = jev_mode
+
     review_annotations = merge_semantic_reviews(
         review_annotations,
         _build_semantic_review(raw_text, mapped),
@@ -319,4 +482,5 @@ def run_extraction_pipeline(
         mapped_fields=mapped,
         review_annotations=review_annotations,
         master_resolution=master_resolution,
+        jev_meta=jev_meta,
     )

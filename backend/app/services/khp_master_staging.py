@@ -371,6 +371,25 @@ def _unresolved(reason: str) -> KHPFieldMatch:
     return KHPFieldMatch(id=None, label=None, status="unresolved", reasons=(reason,))
 
 
+def _explicit_jev_match(
+    field_name: str,
+    mapped_fields: Mapping[str, Any],
+    master_key: str,
+) -> KHPFieldMatch | None:
+    value = mapped_fields.get(field_name)
+    if not isinstance(value, ExtractedValue) or value.source != "jev_llm":
+        return None
+    matched = _match_label(master_key, value.value)
+    if matched is None or matched.status != "matched":
+        return None
+    return KHPFieldMatch(
+        id=matched.id,
+        label=matched.label,
+        status=matched.status,
+        reasons=("jev_classifier", *matched.reasons),
+    )
+
+
 def _unspecified(reason: str) -> KHPFieldMatch:
     return KHPFieldMatch(id=None, label=None, status="unspecified", reasons=(reason,))
 
@@ -380,6 +399,9 @@ def _resolve_activity(
     mapped_fields: Mapping[str, Any],
     role_match: KHPFieldMatch | None = None,
 ) -> KHPFieldMatch:
+    explicit = _explicit_jev_match(ACTIVITY_FIELD, mapped_fields, ACTIVITY_FIELD)
+    if explicit is not None:
+        return explicit
     if role_match is None:
         role_match = _resolve_role(raw_text, mapped_fields)
 
@@ -544,6 +566,9 @@ def _resolve_activity(
     return match or _unresolved("activity_not_in_master")
 
 def _resolve_level(raw_text: str, mapped_fields: Mapping[str, Any]) -> KHPFieldMatch:
+    explicit = _explicit_jev_match(LEVEL_FIELD, mapped_fields, LEVEL_FIELD)
+    if explicit is not None:
+        return explicit
     mapped = _match_label(LEVEL_FIELD, _field_value(mapped_fields, LEVEL_FIELD))
 
     organizer = _field_value(mapped_fields, "penyelenggara_kegiatan") or ""
@@ -576,6 +601,9 @@ def _resolve_level(raw_text: str, mapped_fields: Mapping[str, Any]) -> KHPFieldM
 
 
 def _resolve_role(raw_text: str, mapped_fields: Mapping[str, Any]) -> KHPFieldMatch:
+    explicit = _explicit_jev_match(ROLE_FIELD, mapped_fields, ROLE_FIELD)
+    if explicit is not None:
+        return explicit
     activity_name = _field_value(mapped_fields, "nama_kegiatan_sertifikasi") or ""
     # Invariant: dalam KKN/BBK, peran mahasiswa selalu Peserta (ID 6)
     if re.search(r"\bkkn\b|\bbbk\b|belajar bersama komunitas|kuliah kerja nyata", f"{activity_name} {raw_text}".lower()):
@@ -880,10 +908,17 @@ def apply_khp_master_mapping(
     updated = dict(mapped_fields)
     for field_name in (ACTIVITY_FIELD, GROUP_FIELD, LEVEL_FIELD, ROLE_FIELD):
         match = resolution.fields[field_name]
-        if match.status == "matched":
+        existing = updated.get(field_name, ExtractedValue(None, 0.0, ""))
+        if (
+            match.status == "matched"
+            and existing.source == "jev_llm"
+            and existing.value == match.label
+        ):
+            updated[field_name] = existing
+        elif match.status == "matched":
             updated[field_name] = ExtractedValue(
                 match.label,
-                max(0.90, updated.get(field_name, ExtractedValue(None, 0.0, "")).confidence),
+                max(0.90, existing.confidence),
                 "khp_master_staging",
             )
         else:
