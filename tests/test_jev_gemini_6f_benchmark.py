@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.services.field_extractor import ExtractedValue
 from tests import benchmark_jev_gemini_6f as bench
+from tests import benchmark_jev_lazy_fallback as lazy_bench
 
 
 def test_6f_candidate_prompt_excludes_classification_fields() -> None:
@@ -103,3 +104,89 @@ def test_evaluate_fields_handles_literal_and_categorical_matches() -> None:
     )
     assert result_again["tingkat"]["exact"] is True
     assert result_again["jenis_penyelenggara"]["exact"] is False
+
+
+def _factual_norm() -> dict[str, str]:
+    return {
+        "nama_kegiatan_sertifikasi": "Seminar Nasional",
+        "nomor_bukti_fisik_nomor_sertifikasi": "123/UN3/2024",
+        "penyelenggara_kegiatan": "BEM FTMM",
+        "waktu_mulai_pelaksanaan": "29/09/2024",
+        "waktu_selesai_pelaksanaan": "29/09/2024",
+        "raw_role": "Peserta",
+    }
+
+
+def _classification_norm() -> dict[str, str]:
+    return {
+        "tingkat": "Fakultas",
+        "jenis_penyelenggara": "PTN di Indonesia",
+    }
+
+
+def _success_meta() -> dict[str, object]:
+    return {"status": "success", "prompt_tokens": 100, "candidates_tokens": 20, "latency_s": 0.1}
+
+
+def test_lazy_fallback_skips_8f_when_jev_complete() -> None:
+    calls = {"primary": 0, "fallback": 0, "jev": 0}
+    jev = {
+        field: ExtractedValue(label, 0.9, "jev_llm")
+        for field, label in {
+            "tingkat": "Fakultas",
+            "jenis_penyelenggara": "PTN di Indonesia",
+            "jenis_kegiatan": "PKKMB",
+            "prestasi_partisipasi_jabatan": "Peserta",
+        }.items()
+    }
+
+    result = lazy_bench.execute_lazy_fallback(
+        "raw",
+        primary_call=lambda raw: (calls.update(primary=calls["primary"] + 1) or _factual_norm(), _success_meta()),
+        fallback_call=lambda raw: (calls.update(fallback=calls["fallback"] + 1) or _classification_norm(), _success_meta()),
+        jev_call=lambda raw: (calls.update(jev=calls["jev"] + 1) or (jev, _success_meta())),
+        force_jev_failure=False,
+    )
+
+    assert calls == {"primary": 1, "fallback": 0, "jev": 1}
+    assert result["fallback_called"] is False
+    assert result["extracted"]["tingkat"].value == "Fakultas"
+    assert result["lazy_fallback_used"] == []
+
+
+def test_lazy_fallback_calls_8f_once_when_jev_forced_down() -> None:
+    calls = {"primary": 0, "fallback": 0, "jev": 0}
+
+    result = lazy_bench.execute_lazy_fallback(
+        "raw",
+        primary_call=lambda raw: (calls.update(primary=calls["primary"] + 1) or _factual_norm(), _success_meta()),
+        fallback_call=lambda raw: (calls.update(fallback=calls["fallback"] + 1) or _classification_norm(), _success_meta()),
+        jev_call=lambda raw: calls.update(jev=calls["jev"] + 1),
+        force_jev_failure=True,
+    )
+
+    assert calls == {"primary": 1, "fallback": 1, "jev": 0}
+    assert result["fallback_called"] is True
+    assert result["jev"]["status"] == "error"
+    assert result["extracted"]["tingkat"].value == "Fakultas"
+    assert result["extracted"]["jenis_penyelenggara"].value == "PTN di Indonesia"
+    assert "jenis_kegiatan" not in result["lazy_fallback_used"]
+
+
+def test_lazy_fallback_calls_8f_when_jev_partial() -> None:
+    calls = {"fallback": 0}
+    partial_jev = {
+        "tingkat": ExtractedValue("Fakultas", 0.9, "jev_llm"),
+    }
+
+    result = lazy_bench.execute_lazy_fallback(
+        "raw",
+        primary_call=lambda raw: (_factual_norm(), _success_meta()),
+        fallback_call=lambda raw: (calls.update(fallback=calls["fallback"] + 1) or _classification_norm(), _success_meta()),
+        jev_call=lambda raw: (partial_jev, _success_meta()),
+        force_jev_failure=False,
+    )
+
+    assert calls["fallback"] == 1
+    assert result["fallback_called"] is True
+    assert result["extracted"]["tingkat"].source == "jev_llm"
