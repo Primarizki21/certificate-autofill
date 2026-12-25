@@ -52,7 +52,13 @@ def _pipeline_runs_ocr(file_bytes: bytes) -> bool:
         and extracted.get("waktu_selesai_pelaksanaan")
         and extracted["waktu_selesai_pelaksanaan"].value
     )
-    return is_image or len(raw_text.strip()) < settings.min_text_length or date_missing
+    sparse_fast_text = sum(1 for line in raw_text.splitlines() if line.strip()) < 5
+    return (
+        is_image
+        or len(raw_text.strip()) < settings.min_text_length
+        or sparse_fast_text
+        or date_missing
+    )
 
 
 def run(certs_dir: Path, label: str) -> None:
