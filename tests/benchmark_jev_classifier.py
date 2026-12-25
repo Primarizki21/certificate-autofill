@@ -437,7 +437,7 @@ AUCC_ACTIVITY_INSTRUCTIONS = (
     "Pilih tepat satu jenis kegiatan KHP (taksonomi AUCC) yang paling sesuai dengan bukti pada state. "
     "Gunakan isi kegiatan dan peran penerima; jangan memilih hanya berdasarkan nama penyelenggara. "
     "Prioritas: panitia/committee tanpa juara -> Panitia Dalam Suatu Kegiatan Kemahasiswaan; "
-    "lomba/kompetisi dengan juara/finalis -> Memperoleh prestasi dalam Lomba Karya Tulis Ilmiah/Lingkungan Hidup/Kreativitas/Inovatif/Pemikiran Kritis/Populer/Interpreneurship/Business Plan; "
+    "lomba/kompetisi dengan juara/finalis -> Memperoleh prestasi dalam Lomba Karya Tulis Ilmiah/Lingkungan Hidup/Kreativitas/Inovatif/Pemikiran Kritis/Populer/Entrepreneurship/Business Plan; "
     "lomba/kompetisi sebagai peserta -> Mengikuti Kegiatan Lomba Ilmiah; "
     "seminar/lokakarya/workshop/pameran -> Mengikuti kegiatan/forum ilmiah (seminar, lokakarya, workshop, pameran); "
     "PKKMB -> PKKMB; KKN/BBM -> KKN-BBM; pengurus/anggota organisasi -> Pengurus Organisasi/Anggota Aktif Organisasi."
