@@ -460,6 +460,22 @@ QUESTIONS_STRICT_V8_AUCC = {
         "criteria": AUCC_ROLE_CRITERIA,
     },
 }
+# Jev only needs criteria keys to define choices; empty values avoid repeating the label.
+AUCC_ACTIVITY_CRITERIA_COMPACT = {label: "" for label in AUCC_ACTIVITY_LABELS}
+AUCC_ROLE_CRITERIA_COMPACT = {label: "" for label in AUCC_ROLE_LABELS}
+QUESTIONS_STRICT_V8_AUCC_COMPACT = {
+    **QUESTIONS_STRICT_V6,
+    "jenis_kegiatan": {
+        "type": "choice",
+        "instructions": AUCC_ACTIVITY_INSTRUCTIONS,
+        "criteria": AUCC_ACTIVITY_CRITERIA_COMPACT,
+    },
+    "prestasi_partisipasi_jabatan": {
+        "type": "choice",
+        "instructions": AUCC_ROLE_INSTRUCTIONS,
+        "criteria": AUCC_ROLE_CRITERIA_COMPACT,
+    },
+}
 VARIANTS = {
     "control": QUESTIONS,
     "strict_hierarchy": QUESTIONS_STRICT,
@@ -472,6 +488,7 @@ VARIANTS = {
     "strict_v7": QUESTIONS_STRICT_V7,
     "strict_v7b": QUESTIONS_STRICT_V7B,
     "strict_v8_aucc": QUESTIONS_STRICT_V8_AUCC,
+    "strict_v8_aucc_compact": QUESTIONS_STRICT_V8_AUCC_COMPACT,
 }
 
 ORGANIZER_ABLATION_RE = re.compile(
