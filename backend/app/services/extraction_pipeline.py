@@ -163,8 +163,12 @@ def run_extraction_pipeline(
         and extracted.get("waktu_selesai_pelaksanaan")
         and extracted["waktu_selesai_pelaksanaan"].value
     )
+    sparse_fast_text = sum(1 for line in raw_text.splitlines() if line.strip()) < 5
     should_run_ocr = settings.enable_ocr_fallback and (
-        is_image or len(raw_text.strip()) < settings.min_text_length or date_missing
+        is_image
+        or len(raw_text.strip()) < settings.min_text_length
+        or sparse_fast_text
+        or date_missing
     )
     if should_run_ocr:
         t_ocr = time.perf_counter()

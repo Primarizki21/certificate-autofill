@@ -79,6 +79,41 @@ def test_extract_text_with_ocr_indra_disabled_fallback(monkeypatch):
     assert isinstance(text, str)
 
 
+def test_extraction_pipeline_runs_ocr_for_sparse_fast_text(monkeypatch):
+    import dataclasses
+
+    doc = fitz.open()
+    page = doc.new_page(width=500, height=300)
+    lines = [
+        "SERTIFIKAT LITERASI DIGITAL",
+        "PESERTA: ANANDA AQEEL FATHUR RAHMAN",
+        "16 NOVEMBER 2021",
+        "NO: 123/LITDIG/2021",
+    ]
+    for i, line in enumerate(lines):
+        page.insert_text((30, 50 + i * 25), line, fontsize=12)
+    pdf_bytes = doc.write()
+    doc.close()
+
+    mock_settings = dataclasses.replace(
+        settings,
+        enable_ocr_fallback=True,
+        enable_tesseract_gemini=False,
+        enable_combined_v4_2=False,
+        min_text_length=80,
+    )
+    monkeypatch.setattr("app.services.extraction_pipeline.settings", mock_settings)
+    calls = {"count": 0}
+
+    def fake_ocr(_pdf_bytes):
+        calls["count"] += 1
+        return ""
+
+    monkeypatch.setattr("app.services.extraction_pipeline.extract_text_with_ocr", fake_ocr)
+    run_extraction_pipeline(pdf_bytes, tahun_akademik="2025/2026", bukti_fisik="Sertifikat")
+    assert calls["count"] == 1
+
+
 def test_extraction_pipeline_with_indra(monkeypatch):
     import dataclasses
     mock_settings = dataclasses.replace(

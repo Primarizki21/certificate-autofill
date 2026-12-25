@@ -211,8 +211,15 @@ def _load_indra_ocr():
     try:
         import indra_ocr
         threads = settings.indra_ocr_threads or 2
-        _INDRA_INSTANCE = indra_ocr.load(threads=threads)
-        logger.info("Indra OCR engine berhasil dimuat (threads=%d).", threads)
+        kwargs = {"threads": threads, "math": False}
+        if settings.indra_ocr_variant and settings.indra_ocr_variant != "default":
+            kwargs["variant"] = settings.indra_ocr_variant
+        _INDRA_INSTANCE = indra_ocr.load(**kwargs)
+        logger.info(
+            "Indra OCR engine berhasil dimuat (threads=%d variant=%s).",
+            threads,
+            settings.indra_ocr_variant,
+        )
     except Exception as exc:
         logger.warning("Gagal memuat engine Indra OCR: %s. Mengalihkan ke secondary OCR engine.", exc)
         _INDRA_INSTANCE = None
